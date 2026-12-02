@@ -216,8 +216,9 @@
         For a complete list search for the sapp_desc structure declaration
         below.
 
-        DO NOT call any sokol-app function from inside sokol_main(), since
-        sokol-app will not be initialized at this point.
+        DO NOT call sokol-app functions from inside sokol_main(), since
+        sokol-app will not be initialized at this point. The only exception
+        to this rule are the functions sapp_valid() and sapp_android_get_native_activity().
 
         The .width and .height parameters are the preferred size of the 3D
         rendering canvas. The actual size may differ from this depending on
@@ -3469,6 +3470,7 @@ _SOKOL_PRIVATE int _sapp_roundf_gzero(float f) {
 }
 
 _SOKOL_PRIVATE void _sapp_call_init(void) {
+    SOKOL_ASSERT(_sapp.valid);
     if (_sapp.desc.init_cb) {
         _sapp.desc.init_cb();
     } else if (_sapp.desc.init_userdata_cb) {
@@ -8350,8 +8352,8 @@ _SOKOL_PRIVATE void _sapp_ios_show_keyboard(bool shown) {
     #else
         _sapp_ios_gles3_init(windowScene);
     #endif
-    [_sapp.ios.window makeKeyAndVisible];
     _sapp.valid = true;
+    [_sapp.ios.window makeKeyAndVisible];
 }
 
 - (BOOL)application:(UIApplication*)application didFinishLaunchingWithOptions:(NSDictionary*)launchOptions {
