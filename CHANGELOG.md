@@ -23,6 +23,13 @@
 
   PR: https://github.com/floooh/sokol/pull/1659
 
+- sokol_app.h android: fixed DPI scaling. `sapp_dpi_scale()` now returns the
+  display density divided by 160 dpi (e.g. 2.625 or 3.0 on modern Android phones).
+  With `sapp_desc.high_dpi = false` the framebuffer size is now the window size
+  divided by the display density (previously it was hardcoded to half the window size)
+
+  PR: https://github.com/floooh/sokol/pull/1666
+
 ### 21-Nov-2026
 
 - sokol_gfx.h: added indirect draw and dispatch on backends with
