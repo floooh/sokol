@@ -481,6 +481,9 @@ _SOKOL_PRIVATE void _sargs_putc(char c) {
 
 _SOKOL_PRIVATE const char* _sargs_str(int index) {
     SOKOL_ASSERT((index >= 0) && (index < _sargs.buf_size));
+    if (0 == _sargs.buf) {
+        return "";
+    }
     return &_sargs.buf[index];
 }
 
@@ -547,7 +550,7 @@ _SOKOL_PRIVATE void _sargs_end_key(void) {
     SOKOL_ASSERT((_sargs.num_args >= 0) && (_sargs.num_args < _sargs.max_args));
     _sargs_putc(0);
     // declare val as empty string in case this is a key-only arg
-    _sargs.args[_sargs.num_args].val = _sargs.buf_pos - 1;
+    _sargs.args[_sargs.num_args].val = 0;
     _sargs.num_args++;
     _sargs.parse_state = 0;
 }
@@ -692,6 +695,11 @@ _SOKOL_PRIVATE bool _sargs_parse_cargs(int argc, const char** argv) {
             break;
         }
     }
+    // close an unterminated quoted value
+    if (_sargs_parsing_val()) {
+        _sargs_end_val();
+    }
+    _sargs_end_quote();
     _sargs.parse_state = 0;
     return retval;
 }
@@ -704,7 +712,7 @@ extern "C" {
 #endif
 
 #if defined(EM_JS_DEPS)
-EM_JS_DEPS(sokol_audio, "$withStackSave,$stringToUTF8OnStack")
+EM_JS_DEPS(sokol_args, "$withStackSave,$stringToUTF8OnStack")
 #endif
 
 EMSCRIPTEN_KEEPALIVE void _sargs_add_kvp(const char* key, const char* val) {
@@ -779,13 +787,11 @@ SOKOL_API_IMPL void sargs_shutdown(void) {
     SOKOL_ASSERT(_sargs.valid);
     if (_sargs.args) {
         _sargs_free(_sargs.args);
-        _sargs.args = 0;
     }
     if (_sargs.buf) {
         _sargs_free(_sargs.buf);
-        _sargs.buf = 0;
     }
-    _sargs.valid = false;
+    _sargs_clear(&_sargs, sizeof(_sargs));
 }
 
 SOKOL_API_IMPL bool sargs_isvalid(void) {
