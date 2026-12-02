@@ -301,4 +301,193 @@ UTEST(sokol_args, key_only_args) {
     TSTR(sargs_value_at(3), "");
     TSTR(sargs_value_at(4), "val4");
     TSTR(sargs_value_at(5), "");
+    sargs_shutdown();
+}
+
+// more args than max_args: extra args are ignored
+static char* argv_12[] = { "exe_name", "kvp0 kvp1", "kvp2=val2", "kvp3", "kvp4=val4", "kvp5" };
+UTEST(sokol_args, max_args_overflow) {
+    sargs_setup(&(sargs_desc){
+        .argc = NUM_ARGS(argv_12),
+        .argv = argv_12,
+        .max_args = 4,
+    });
+    T(sargs_isvalid());
+    T(sargs_num_args() == 4);
+    T(0 == sargs_find("kvp0"));
+    T(1 == sargs_find("kvp1"));
+    T(2 == sargs_find("kvp2"));
+    T(3 == sargs_find("kvp3"));
+    T(-1 == sargs_find("kvp4"));
+    T(-1 == sargs_find("kvp5"));
+    TSTR(sargs_value("kvp2"), "val2");
+    TSTR(sargs_value("kvp3"), "");
+    TSTR(sargs_key_at(4), "");
+    TSTR(sargs_value_at(4), "");
+    sargs_shutdown();
+}
+
+// max_args reached in the middle of a single arg
+static char* argv_13[] = { "exe_name", "kvp0=val0 kvp1=val1 kvp2=val2" };
+UTEST(sokol_args, max_args_overflow_single_arg) {
+    sargs_setup(&(sargs_desc){
+        .argc = NUM_ARGS(argv_13),
+        .argv = argv_13,
+        .max_args = 2,
+    });
+    T(sargs_isvalid());
+    T(sargs_num_args() == 2);
+    TSTR(sargs_value("kvp0"), "val0");
+    TSTR(sargs_value("kvp1"), "val1");
+    T(!sargs_exists("kvp2"));
+    sargs_shutdown();
+}
+
+// a separator without a key is skipped
+static char* argv_14[] = { "exe_name", "=val0", "kvp1=val1", "=val2", "kvp3==val3" };
+UTEST(sokol_args, stray_separator) {
+    sargs_setup(&(sargs_desc){
+        .argc = NUM_ARGS(argv_14),
+        .argv = argv_14,
+    });
+    T(sargs_isvalid());
+    T(sargs_num_args() == 4);
+    TSTR(sargs_key_at(0), "val0");
+    TSTR(sargs_value_at(0), "");
+    TSTR(sargs_key_at(1), "kvp1");
+    TSTR(sargs_value_at(1), "val1");
+    TSTR(sargs_key_at(2), "val2");
+    TSTR(sargs_value_at(2), "");
+    TSTR(sargs_key_at(3), "kvp3");
+    TSTR(sargs_value_at(3), "val3");
+    sargs_shutdown();
+}
+
+// counts calls into the custom allocator
+typedef struct {
+    int num_allocs;
+    int num_frees;
+    void* ptrs[8];
+    int num_ptrs;
+    bool unknown_free;
+} alloc_stats_t;
+
+static void* count_alloc(size_t size, void* user_data) {
+    alloc_stats_t* stats = (alloc_stats_t*)user_data;
+    void* ptr = malloc(size);
+    stats->num_allocs++;
+    if (stats->num_ptrs < 8) {
+        stats->ptrs[stats->num_ptrs++] = ptr;
+    }
+    return ptr;
+}
+
+static void count_free(void* ptr, void* user_data) {
+    alloc_stats_t* stats = (alloc_stats_t*)user_data;
+    stats->num_frees++;
+    bool found = false;
+    for (int i = 0; i < stats->num_ptrs; i++) {
+        if (stats->ptrs[i] == ptr) {
+            found = true;
+        }
+    }
+    if (!found) {
+        stats->unknown_free = true;
+    }
+    free(ptr);
+}
+
+UTEST(sokol_args, custom_allocator) {
+    alloc_stats_t stats = {0};
+    sargs_setup(&(sargs_desc){
+        .argc = NUM_ARGS(argv_1),
+        .argv = argv_1,
+        .allocator = {
+            .alloc_fn = count_alloc,
+            .free_fn = count_free,
+            .user_data = &stats,
+        },
+    });
+    T(sargs_isvalid());
+    T(stats.num_allocs == 2);
+    TSTR(sargs_value("kvp1"), "val1");
+    sargs_shutdown();
+    T(stats.num_frees == 2);
+    T(!stats.unknown_free);
+}
+
+// an escaped whitespace char does not end an unquoted value
+static char* argv_15[] = { "exe_name", "kvp0=val0\\tval1", "kvp1=val1\\ val2", "kvp2=val2" };
+UTEST(sokol_args, escaped_whitespace) {
+    sargs_setup(&(sargs_desc){
+        .argc = NUM_ARGS(argv_15),
+        .argv = argv_15,
+    });
+    T(sargs_isvalid());
+    T(sargs_num_args() == 3);
+    TSTR(sargs_value("kvp0"), "val0\tval1");
+    TSTR(sargs_value("kvp1"), "val1 val2");
+    TSTR(sargs_value("kvp2"), "val2");
+    T(!sargs_exists("val1"));
+    T(!sargs_exists("val2"));
+    sargs_shutdown();
+}
+
+// an escape sequence can be the first char of a value
+static char* argv_16[] = { "exe_name", "kvp0=\\tval0", "kvp1='\\tval1'", "kvp2=\"\\nval2\"", "kvp3=", "\\\\val3" };
+UTEST(sokol_args, leading_escape) {
+    sargs_setup(&(sargs_desc){
+        .argc = NUM_ARGS(argv_16),
+        .argv = argv_16,
+    });
+    T(sargs_isvalid());
+    T(sargs_num_args() == 4);
+    TSTR(sargs_value("kvp0"), "\tval0");
+    TSTR(sargs_value("kvp1"), "\tval1");
+    TSTR(sargs_value("kvp2"), "\nval2");
+    TSTR(sargs_value("kvp3"), "\\val3");
+    sargs_shutdown();
+}
+
+// an escaped quote does not end a quoted value
+static char* argv_17[] = { "exe_name", "kvp0=\"val0 \\\"bla\\\"\"", "kvp1='val1 \\'bla\\''", "kvp2=\\'val2" };
+UTEST(sokol_args, escaped_quotes) {
+    sargs_setup(&(sargs_desc){
+        .argc = NUM_ARGS(argv_17),
+        .argv = argv_17,
+    });
+    T(sargs_isvalid());
+    T(sargs_num_args() == 3);
+    TSTR(sargs_value("kvp0"), "val0 \"bla\"");
+    TSTR(sargs_value("kvp1"), "val1 'bla'");
+    TSTR(sargs_value("kvp2"), "'val2");
+    sargs_shutdown();
+}
+
+// a trailing backslash is dropped and does not escape the next arg
+static char* argv_18[] = { "exe_name", "kvp0=val0\\", "kvp1=val1" };
+UTEST(sokol_args, trailing_backslash) {
+    sargs_setup(&(sargs_desc){
+        .argc = NUM_ARGS(argv_18),
+        .argv = argv_18,
+    });
+    T(sargs_isvalid());
+    T(sargs_num_args() == 2);
+    TSTR(sargs_value("kvp0"), "val0");
+    TSTR(sargs_value("kvp1"), "val1");
+    sargs_shutdown();
+}
+
+// a backslash in a key is not an escape
+static char* argv_19[] = { "exe_name", "kvp\\0=val0" };
+UTEST(sokol_args, backslash_in_key) {
+    sargs_setup(&(sargs_desc){
+        .argc = NUM_ARGS(argv_19),
+        .argv = argv_19,
+    });
+    T(sargs_isvalid());
+    T(sargs_num_args() == 1);
+    TSTR(sargs_key_at(0), "kvp\\0");
+    TSTR(sargs_value_at(0), "val0");
+    sargs_shutdown();
 }
