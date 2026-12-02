@@ -7282,6 +7282,9 @@ _SOKOL_PRIVATE void _sapp_macos_init_keytable(void) {
 }
 
 _SOKOL_PRIVATE void _sapp_macos_discard_state(void) {
+    // NOTE: these nils only matter on non-ARC builds
+    NSApp.delegate = nil;
+    _sapp.macos.window.delegate = nil;
     // NOTE: it's safe to call [release] on a nil object
     if (_sapp.macos.keyup_monitor != nil) {
         [NSEvent removeMonitor:_sapp.macos.keyup_monitor];
@@ -8179,6 +8182,8 @@ static void _sapp_gl_make_current(void) {
 //>>ios
 #if defined(_SAPP_IOS)
 _SOKOL_PRIVATE void _sapp_ios_discard_state(void) {
+    // NOTE: these nils only matter on non-ARC builds
+    _sapp.ios.textfield.delegate = nil;
     // NOTE: it's safe to call [release] on a nil object
     _SAPP_OBJC_RELEASE(_sapp.ios.textfield_dlg);
     _SAPP_OBJC_RELEASE(_sapp.ios.textfield);
