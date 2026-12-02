@@ -2721,6 +2721,10 @@ typedef enum sg_pixel_format {
     SG_PIXELFORMAT_DEPTH,
     SG_PIXELFORMAT_DEPTH_STENCIL,
 
+    // explicit depth formats, not usable for swapchains
+    SG_PIXELFORMAT_DEPTH16,
+    SG_PIXELFORMAT_DEPTH32F,
+
     // NOTE: don't put any new compressed format in front of here
     SG_PIXELFORMAT_BC1_RGBA,
     SG_PIXELFORMAT_BC2_RGBA,
@@ -9988,7 +9992,10 @@ _SOKOL_PRIVATE bool _sg_is_valid_storage_image_format(sg_pixel_format fmt) {
 }
 
 _SOKOL_PRIVATE bool _sg_is_depth_or_depth_stencil_format(sg_pixel_format fmt) {
-    return (SG_PIXELFORMAT_DEPTH == fmt) || (SG_PIXELFORMAT_DEPTH_STENCIL == fmt);
+    return (SG_PIXELFORMAT_DEPTH == fmt)
+        || (SG_PIXELFORMAT_DEPTH_STENCIL == fmt)
+        || (SG_PIXELFORMAT_DEPTH16 == fmt)
+        || (SG_PIXELFORMAT_DEPTH32F == fmt);
 }
 
 _SOKOL_PRIVATE bool _sg_is_depth_stencil_format(sg_pixel_format fmt) {
@@ -10055,8 +10062,12 @@ _SOKOL_PRIVATE int _sg_pixelformat_bytesize(sg_pixel_format fmt) {
         case SG_PIXELFORMAT_RGBA32F:
             return 16;
         case SG_PIXELFORMAT_DEPTH:
-        case SG_PIXELFORMAT_DEPTH_STENCIL:
+        case SG_PIXELFORMAT_DEPTH32F:
             return 4;
+        case SG_PIXELFORMAT_DEPTH16:
+            return 2;
+        case SG_PIXELFORMAT_DEPTH_STENCIL:
+            return 8;
         default:
             SOKOL_UNREACHABLE;
             return 0;
@@ -10277,6 +10288,8 @@ _SOKOL_PRIVATE void _sg_dummy_setup_backend(const sg_desc* desc) {
     }
     _sg.formats[SG_PIXELFORMAT_DEPTH].depth = true;
     _sg.formats[SG_PIXELFORMAT_DEPTH_STENCIL].depth = true;
+    _sg.formats[SG_PIXELFORMAT_DEPTH16].depth = true;
+    _sg.formats[SG_PIXELFORMAT_DEPTH32F].depth = true;
     _sg.limits.max_image_size_2d = 1024;
     _sg.limits.max_image_size_cube = 1024;
     _sg.limits.max_image_size_3d = 1024;
@@ -11034,7 +11047,10 @@ _SOKOL_PRIVATE GLenum _sg_gl_teximage_type(sg_pixel_format fmt) {
         case SG_PIXELFORMAT_RGB9E5:
             return GL_UNSIGNED_INT_5_9_9_9_REV;
         case SG_PIXELFORMAT_DEPTH:
+        case SG_PIXELFORMAT_DEPTH32F:
             return GL_FLOAT;
+        case SG_PIXELFORMAT_DEPTH16:
+            return GL_UNSIGNED_SHORT;
         case SG_PIXELFORMAT_DEPTH_STENCIL:
             return GL_FLOAT_32_UNSIGNED_INT_24_8_REV;
         default:
@@ -11092,6 +11108,8 @@ _SOKOL_PRIVATE GLenum _sg_gl_teximage_format(sg_pixel_format fmt) {
         case SG_PIXELFORMAT_RGB9E5:
             return GL_RGB;
         case SG_PIXELFORMAT_DEPTH:
+        case SG_PIXELFORMAT_DEPTH16:
+        case SG_PIXELFORMAT_DEPTH32F:
             return GL_DEPTH_COMPONENT;
         case SG_PIXELFORMAT_DEPTH_STENCIL:
             return GL_DEPTH_STENCIL;
@@ -11195,6 +11213,8 @@ _SOKOL_PRIVATE GLenum _sg_gl_teximage_internal_format(sg_pixel_format fmt) {
         case SG_PIXELFORMAT_RGBA32SI:   return GL_RGBA32I;
         case SG_PIXELFORMAT_RGBA32F:    return GL_RGBA32F;
         case SG_PIXELFORMAT_DEPTH:      return GL_DEPTH_COMPONENT32F;
+        case SG_PIXELFORMAT_DEPTH32F:           return GL_DEPTH_COMPONENT32F;
+        case SG_PIXELFORMAT_DEPTH16:            return GL_DEPTH_COMPONENT16;
         case SG_PIXELFORMAT_DEPTH_STENCIL:      return GL_DEPTH32F_STENCIL8;
         case SG_PIXELFORMAT_BC1_RGBA:           return GL_COMPRESSED_RGBA_S3TC_DXT1_EXT;
         case SG_PIXELFORMAT_BC2_RGBA:           return GL_COMPRESSED_RGBA_S3TC_DXT3_EXT;
@@ -11282,6 +11302,8 @@ _SOKOL_PRIVATE void _sg_gl_init_pixelformats(bool has_bgra) {
     _sg_pixelformat_srm(&_sg.formats[SG_PIXELFORMAT_RGBA32SI]);
     _sg_pixelformat_srmd(&_sg.formats[SG_PIXELFORMAT_DEPTH]);
     _sg_pixelformat_srmd(&_sg.formats[SG_PIXELFORMAT_DEPTH_STENCIL]);
+    _sg_pixelformat_srmd(&_sg.formats[SG_PIXELFORMAT_DEPTH16]);
+    _sg_pixelformat_srmd(&_sg.formats[SG_PIXELFORMAT_DEPTH32F]);
 }
 
 // FIXME: OES_half_float_blend
