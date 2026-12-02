@@ -6997,7 +6997,7 @@ _SOKOL_PRIVATE void _sapp_macos_wgpu_init(void) {
     _sapp.macos.view.wantsLayer = YES;
     _sapp.macos.view.layer = _sapp.macos.wgpu.mtl_layer;
     _sapp.macos.wgpu.display_link = [_sapp.macos.view displayLinkWithTarget:_sapp.macos.view selector:@selector(displayLinkFired:)];
-    float preferred_fps = max_fps / _sapp.swap_interval;
+    float preferred_fps = max_fps / _sapp.desc.swap_interval;
     CAFrameRateRange frame_rate_range = { preferred_fps, preferred_fps, preferred_fps };
     _sapp.macos.wgpu.display_link.preferredFrameRateRange = frame_rate_range;
     [_sapp.macos.wgpu.display_link addToRunLoop:[NSRunLoop currentRunLoop] forMode:NSRunLoopCommonModes];
