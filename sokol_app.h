@@ -6904,7 +6904,7 @@ _SOKOL_PRIVATE void _sapp_ios_mtl_start_display_link(void) {
 _SOKOL_PRIVATE void _sapp_ios_mtl_stop_display_link(void) {
     if (nil != _sapp.mtl.display_link) {
         [_sapp.mtl.display_link invalidate];
-        // NOTE: the run-loop held the only string reference to the display link
+        // NOTE: the run-loop held the only strong reference to the display link
         _sapp.mtl.display_link = nil;
     }
 }
@@ -7099,7 +7099,6 @@ _SOKOL_PRIVATE void _sapp_ios_gles3_init(UIWindowScene* windowScene) {
     const bool srgb_requested = _sapp.desc.srgb;
     const bool depth_requested = _sapp.desc.depth_format != SAPP_PIXELFORMAT_NONE;
     const bool stencil_requested = _sapp.desc.depth_format == SAPP_PIXELFORMAT_DEPTH_STENCIL;
-    _sapp.ios.eagl_ctx = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES3];
     _sapp.ios.eagl_ctx = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES3];
     _sapp.ios.view = [[_sapp_ios_view alloc] initWithFrame:screen_rect];
     if (srgb_requested) {
