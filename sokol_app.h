@@ -2575,6 +2575,7 @@ inline void sapp_run(const sapp_desc& desc) { return sapp_run(&desc); }
     #include <unistd.h>
     #include <time.h>
     #include <android/native_activity.h>
+    #include <android/configuration.h>
     #include <android/looper.h>
     #if __ANDROID_API__ >= 29
         #include <android/choreographer.h>
@@ -3109,6 +3110,7 @@ typedef struct {
     bool has_created;
     bool has_resumed;
     bool has_focus;
+    float density_scale;    // display density / 160 dpi
     EGLConfig config;
     EGLDisplay display;
     EGLContext context;
@@ -11210,6 +11212,25 @@ _SOKOL_PRIVATE bool _sapp_android_app_event(sapp_event_type type) {
     return event_consumed;
 }
 
+_SOKOL_PRIVATE float _sapp_android_query_density_scale(void) {
+    float scale = 1.0f;
+    AConfiguration* config = AConfiguration_new();
+    if (config) {
+        SOKOL_ASSERT(_sapp.android.activity);
+        SOKOL_ASSERT(_sapp.android.activity->assetManager);
+        AConfiguration_fromAssetManager(config, _sapp.android.activity->assetManager);
+        const int32_t density = AConfiguration_getDensity(config);
+        AConfiguration_delete(config);
+        if ((density != ACONFIGURATION_DENSITY_DEFAULT) &&
+            (density != ACONFIGURATION_DENSITY_ANY) &&
+            (density != ACONFIGURATION_DENSITY_NONE))
+        {
+            scale = (float)density / (float)ACONFIGURATION_DENSITY_MEDIUM;
+        }
+    }
+    return scale;
+}
+
 _SOKOL_PRIVATE void _sapp_android_update_dimensions(ANativeWindow* window, bool force_update) {
     SOKOL_ASSERT(_sapp.android.display != EGL_NO_DISPLAY);
     SOKOL_ASSERT(_sapp.android.context != EGL_NO_CONTEXT);
@@ -11223,9 +11244,10 @@ _SOKOL_PRIVATE void _sapp_android_update_dimensions(ANativeWindow* window, bool 
     _sapp.window_width = win_w;
     _sapp.window_height = win_h;
     if (win_changed || force_update) {
-        if (!_sapp.desc.high_dpi) {
-            const int32_t buf_w = win_w / 2;
-            const int32_t buf_h = win_h / 2;
+        _sapp.android.density_scale = _sapp_android_query_density_scale();
+        if (!_sapp.desc.high_dpi && (_sapp.android.density_scale > 1.0f)) {
+            const int32_t buf_w = _sapp_roundf_gzero((float)win_w / _sapp.android.density_scale);
+            const int32_t buf_h = _sapp_roundf_gzero((float)win_h / _sapp.android.density_scale);
             EGLint format;
             EGLBoolean egl_result = eglGetConfigAttrib(_sapp.android.display, _sapp.android.config, EGL_NATIVE_VISUAL_ID, &format);
             SOKOL_ASSERT(egl_result == EGL_TRUE); _SOKOL_UNUSED(egl_result);
@@ -11239,7 +11261,7 @@ _SOKOL_PRIVATE void _sapp_android_update_dimensions(ANativeWindow* window, bool 
         }
     }
 
-    /* query surface size */
+    // query surface size
     EGLint fb_w, fb_h;
     EGLBoolean egl_result_w = eglQuerySurface(_sapp.android.display, _sapp.android.surface, EGL_WIDTH, &fb_w);
     EGLBoolean egl_result_h = eglQuerySurface(_sapp.android.display, _sapp.android.surface, EGL_HEIGHT, &fb_h);
@@ -11248,7 +11270,7 @@ _SOKOL_PRIVATE void _sapp_android_update_dimensions(ANativeWindow* window, bool 
     const bool fb_changed = (fb_w != _sapp.framebuffer_width) || (fb_h != _sapp.framebuffer_height);
     _sapp.framebuffer_width = fb_w;
     _sapp.framebuffer_height = fb_h;
-    _sapp.dpi_scale = (float)_sapp.framebuffer_width / (float)_sapp.window_width;
+    _sapp.dpi_scale = _sapp.desc.high_dpi ? _sapp.android.density_scale : 1.0f;
     if (win_changed || fb_changed || force_update) {
         if (!_sapp.first_frame) {
             _sapp_android_app_event(SAPP_EVENTTYPE_RESIZED);
