@@ -8309,7 +8309,7 @@ _SOKOL_PRIVATE void _sapp_ios_show_keyboard(bool shown) {
     configurationForConnectingSceneSession:(UISceneSession*)connectingSceneSession
     options:(UISceneConnectionOptions*)options
 {
-    UISceneConfiguration* config = [[UISceneConfiguration alloc] initWithName:@"SokolSceneConfiguration" sessionRole:connectingSceneSession.role];
+    UISceneConfiguration* config = [UISceneConfiguration configurationWithName:@"SokolSceneConfiguration" sessionRole:connectingSceneSession.role];
     config.delegateClass = [_sapp_scene_delegate class];
     return config;
 }
