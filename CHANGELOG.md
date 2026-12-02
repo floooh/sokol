@@ -30,6 +30,12 @@
 
   PR: https://github.com/floooh/sokol/pull/1666
 
+- sokol_gfx.h: added new 'explicit' depth formats `SG_PIXELFORMAT_DEPTH16` and
+  `SG_PIXELFORMAT_DEPTH32F`.
+
+  Issue: https://github.com/floooh/sokol/issues/1663
+  PR: https://github.com/floooh/sokol/pull/1667
+
 ### 21-Nov-2026
 
 - sokol_gfx.h: added indirect draw and dispatch on backends with
