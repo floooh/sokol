@@ -175,6 +175,7 @@ typedef NS_ENUM(NSUInteger, MTLPixelFormat) {
     MTLPixelFormatASTC_4x4_sRGB = 186,
     MTLPixelFormatASTC_4x4_LDR = 204,
 
+    MTLPixelFormatDepth16Unorm = 250,
     MTLPixelFormatDepth32Float = 252,
     MTLPixelFormatDepth32Float_Stencil8 = 260,
 };

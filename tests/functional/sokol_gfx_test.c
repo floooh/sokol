@@ -2808,8 +2808,8 @@ UTEST(sokol_gfx, copy_image_to_image_compressed_small_mips) {
 
 UTEST(sokol_gfx, copy_image_to_image_depth) {
     setup(&(sg_desc){0});
-    const sg_pixel_format fmts[2] = { SG_PIXELFORMAT_DEPTH, SG_PIXELFORMAT_DEPTH_STENCIL };
-    for (int i = 0; i < 2; i++) {
+    const sg_pixel_format fmts[4] = { SG_PIXELFORMAT_DEPTH, SG_PIXELFORMAT_DEPTH_STENCIL, SG_PIXELFORMAT_DEPTH16, SG_PIXELFORMAT_DEPTH32F };
+    for (int i = 0; i < 4; i++) {
         sg_image src = sg_make_image(&(sg_image_desc){
             .usage = { .depth_stencil_attachment = true, .copy_src = true },
             .width = 16,
@@ -5212,7 +5212,9 @@ UTEST(sokol_gfx, query_pixelformat_bytesperpixel) {
     T(sg_query_pixelformat(SG_PIXELFORMAT_RGBA32SI).bytes_per_pixel == 16);
     T(sg_query_pixelformat(SG_PIXELFORMAT_RGBA32F).bytes_per_pixel == 16);
     T(sg_query_pixelformat(SG_PIXELFORMAT_DEPTH).bytes_per_pixel == 4);
-    T(sg_query_pixelformat(SG_PIXELFORMAT_DEPTH_STENCIL).bytes_per_pixel == 4);
+    T(sg_query_pixelformat(SG_PIXELFORMAT_DEPTH_STENCIL).bytes_per_pixel == 8);
+    T(sg_query_pixelformat(SG_PIXELFORMAT_DEPTH16).bytes_per_pixel == 2);
+    T(sg_query_pixelformat(SG_PIXELFORMAT_DEPTH32F).bytes_per_pixel == 4);
     T(sg_query_pixelformat(SG_PIXELFORMAT_BC1_RGBA).bytes_per_pixel == 0);
     T(sg_query_pixelformat(SG_PIXELFORMAT_BC2_RGBA).bytes_per_pixel == 0);
     T(sg_query_pixelformat(SG_PIXELFORMAT_BC3_RGBA).bytes_per_pixel == 0);
@@ -5230,6 +5232,47 @@ UTEST(sokol_gfx, query_pixelformat_bytesperpixel) {
     T(sg_query_pixelformat(SG_PIXELFORMAT_EAC_R11SN).bytes_per_pixel == 0);
     T(sg_query_pixelformat(SG_PIXELFORMAT_EAC_R11).bytes_per_pixel == 0);
     T(sg_query_pixelformat(SG_PIXELFORMAT_EAC_R11SN).bytes_per_pixel == 0);
+    sg_shutdown();
+}
+
+// explicit depth formats are depth-only (no stencil) attachment formats
+UTEST(sokol_gfx, query_pixelformat_explicit_depth) {
+    setup(&(sg_desc){0});
+    const sg_pixel_format fmts[2] = { SG_PIXELFORMAT_DEPTH16, SG_PIXELFORMAT_DEPTH32F };
+    for (int i = 0; i < 2; i++) {
+        const sg_pixelformat_info info = sg_query_pixelformat(fmts[i]);
+        T(info.depth);
+        T(!info.compressed);
+        sg_image img = sg_make_image(&(sg_image_desc){
+            .usage.depth_stencil_attachment = true,
+            .width = 16,
+            .height = 16,
+            .sample_count = 4,
+            .pixel_format = fmts[i],
+        });
+        T(sg_query_image_state(img) == SG_RESOURCESTATE_VALID);
+        sg_view view = sg_make_view(&(sg_view_desc){ .depth_stencil_attachment.image = img });
+        T(sg_query_view_state(view) == SG_RESOURCESTATE_VALID);
+        sg_pipeline pip = sg_make_pipeline(&(sg_pipeline_desc){
+            .shader = sg_make_shader(&(sg_shader_desc){0}),
+            .depth.pixel_format = fmts[i],
+            .sample_count = 4,
+        });
+        T(sg_query_pipeline_state(pip) == SG_RESOURCESTATE_VALID);
+        sg_destroy_pipeline(pip);
+        sg_destroy_view(view);
+        sg_destroy_image(img);
+    }
+    T(num_log_called == 0);
+    // like DEPTH, explicit depth formats cannot be used as color attachments
+    sg_image img = sg_make_image(&(sg_image_desc){
+        .usage.color_attachment = true,
+        .width = 16,
+        .height = 16,
+        .pixel_format = SG_PIXELFORMAT_DEPTH16,
+    });
+    T(sg_query_image_state(img) == SG_RESOURCESTATE_FAILED);
+    T(log_items[0] == SG_LOGITEM_VALIDATE_IMAGEDESC_COLOR_ATTACHMENT_PIXELFORMAT);
     sg_shutdown();
 }
 
@@ -5254,7 +5297,10 @@ UTEST(sokol_gfx, query_row_pitch) {
     T(sg_query_row_pitch(SG_PIXELFORMAT_BC1_RGBA, 1024, 1) == 2048);
     T(sg_query_row_pitch(SG_PIXELFORMAT_BC1_RGBA, 1, 1) == 8);
     T(sg_query_row_pitch(SG_PIXELFORMAT_DEPTH, 256, 4) == 1024);
-    T(sg_query_row_pitch(SG_PIXELFORMAT_DEPTH_STENCIL, 256, 4) == 1024);
+    T(sg_query_row_pitch(SG_PIXELFORMAT_DEPTH_STENCIL, 256, 4) == 2048);
+    T(sg_query_row_pitch(SG_PIXELFORMAT_DEPTH16, 256, 4) == 512);
+    T(sg_query_row_pitch(SG_PIXELFORMAT_DEPTH16, 13, 4) == 28);
+    T(sg_query_row_pitch(SG_PIXELFORMAT_DEPTH32F, 256, 4) == 1024);
     sg_shutdown();
 }
 
@@ -5265,6 +5311,9 @@ UTEST(sokol_gfx, sg_query_surface_pitch) {
     T(sg_query_surface_pitch(SG_PIXELFORMAT_RG8, 1, 1, 1) == 2);
     T(sg_query_surface_pitch(SG_PIXELFORMAT_RG8, 256, 256, 4) == (256 * 256 * 2));
     T(sg_query_surface_pitch(SG_PIXELFORMAT_RGBA32F, 256, 256, 1) == (256 * 256 * 16));
+    T(sg_query_surface_pitch(SG_PIXELFORMAT_DEPTH16, 256, 256, 1) == (256 * 256 * 2));
+    T(sg_query_surface_pitch(SG_PIXELFORMAT_DEPTH32F, 256, 256, 1) == (256 * 256 * 4));
+    T(sg_query_surface_pitch(SG_PIXELFORMAT_DEPTH_STENCIL, 256, 256, 1) == (256 * 256 * 8));
     T(sg_query_surface_pitch(SG_PIXELFORMAT_BC1_RGBA, 256, 256, 1) == (256 * 2 * 64));
     T(sg_query_surface_pitch(SG_PIXELFORMAT_BC1_RGBA, 256, 1, 1) == (256 * 2));
     T(sg_query_surface_pitch(SG_PIXELFORMAT_BC1_RGBA, 256, 2, 1) == (256 * 2));

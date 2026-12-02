@@ -339,6 +339,7 @@ typedef enum WGPUTextureFormat {
     WGPUTextureFormat_RGBA32Float = 0x00000029,
     WGPUTextureFormat_RGBA32Uint = 0x0000002A,
     WGPUTextureFormat_RGBA32Sint = 0x0000002B,
+    WGPUTextureFormat_Depth16Unorm = 0x0000002D,
     WGPUTextureFormat_Depth32Float = 0x00000030,
     WGPUTextureFormat_Depth32FloatStencil8 = 0x00000031,
     WGPUTextureFormat_BC1RGBAUnorm = 0x00000032,

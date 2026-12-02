@@ -227,6 +227,7 @@ typedef uint64_t        GLuint64;
 #define GL_DEPTH_ATTACHMENT                            0x8D00
 #define GL_DEPTH_BUFFER_BIT                            0x00000100
 #define GL_DEPTH_COMPONENT                             0x1902
+#define GL_DEPTH_COMPONENT16                           0x81A5
 #define GL_DEPTH_COMPONENT32F                          0x8CAC
 #define GL_DEPTH_STENCIL                               0x84F9
 #define GL_DEPTH_STENCIL_ATTACHMENT                    0x821A

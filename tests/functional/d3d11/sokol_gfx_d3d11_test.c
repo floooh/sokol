@@ -1927,6 +1927,66 @@ UTEST(sokol_gfx_d3d11, image_tex2d_desc_variants) {
     teardown();
 }
 
+// explicit depth formats => typeless texture, D16/D32 DSV, R16/R32 SRV
+UTEST(sokol_gfx_d3d11, image_explicit_depth_formats) {
+    setup();
+    const UINT SRV = D3D11_BIND_SHADER_RESOURCE;
+    const struct {
+        sg_pixel_format fmt;
+        DXGI_FORMAT tex_fmt;
+        DXGI_FORMAT dsv_fmt;
+        DXGI_FORMAT srv_fmt;
+    } items[2] = {
+        { SG_PIXELFORMAT_DEPTH16, DXGI_FORMAT_R16_TYPELESS, DXGI_FORMAT_D16_UNORM, DXGI_FORMAT_R16_UNORM },
+        { SG_PIXELFORMAT_DEPTH32F, DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_R32_FLOAT },
+    };
+    for (int i = 0; i < 2; i++) {
+        // caps come from CheckFormatSupport() on the DSV format
+        const sg_pixelformat_info info = sg_query_pixelformat(items[i].fmt);
+        T(info.depth && info.render && info.msaa && info.sample);
+
+        // single-sample: texture, DSV and SRV
+        sg_image img;
+        const d3d11_mock_call_t* c = make_image_get_create(&(sg_image_desc){
+            .width = 16, .height = 16, .pixel_format = items[i].fmt, .usage.depth_stencil_attachment = true,
+        }, &img);
+        T(c && (c->tex2d_desc.Format == items[i].tex_fmt) && (c->tex2d_desc.BindFlags == (SRV | D3D11_BIND_DEPTH_STENCIL)));
+        sg_view dsv = sg_make_view(&(sg_view_desc){ .depth_stencil_attachment.image = img });
+        c = LAST(CREATE_DSV);
+        T(c && (c->dsv_desc.Format == items[i].dsv_fmt) && (c->dsv_desc.ViewDimension == D3D11_DSV_DIMENSION_TEXTURE2D));
+        sg_view srv = sg_make_view(&(sg_view_desc){ .texture.image = img });
+        c = LAST(CREATE_SRV);
+        T(c && (c->srv_desc.Format == items[i].srv_fmt) && (c->srv_desc.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2D));
+        sg_destroy_view(srv);
+        sg_destroy_view(dsv);
+        sg_destroy_image(img);
+
+        // MSAA: multisampled texture and DSV
+        sg_image msaa;
+        c = make_image_get_create(&(sg_image_desc){
+            .width = 16, .height = 16, .sample_count = 4, .pixel_format = items[i].fmt, .usage.depth_stencil_attachment = true,
+        }, &msaa);
+        T(c && (c->tex2d_desc.Format == items[i].tex_fmt) && (c->tex2d_desc.SampleDesc.Count == 4));
+        dsv = sg_make_view(&(sg_view_desc){ .depth_stencil_attachment.image = msaa });
+        c = LAST(CREATE_DSV);
+        T(c && (c->dsv_desc.Format == items[i].dsv_fmt) && (c->dsv_desc.ViewDimension == D3D11_DSV_DIMENSION_TEXTURE2DMS));
+        sg_destroy_view(dsv);
+        sg_destroy_image(msaa);
+
+        // whole-subresource copy, like DEPTH and DEPTH_STENCIL
+        sg_image src = make_copy_image(SG_IMAGETYPE_2D, 16, 16, 1, 1, items[i].fmt, (sg_image_usage){ .depth_stencil_attachment = true, .copy_src = true });
+        sg_image dst = make_copy_image(SG_IMAGETYPE_2D, 16, 16, 1, 1, items[i].fmt, COPY_DST_USAGE);
+        d3d11_mock_clear_calls();
+        sg_copy_image_to_image(&(sg_copy_image_to_image_desc){ .src.image = src, .dst.image = dst });
+        c = LAST(COPY_SUBRESOURCE_REGION);
+        T(c && (c->dst == ntex(dst)) && (c->src == ntex(src)) && !c->has_box);
+        sg_destroy_image(src);
+        sg_destroy_image(dst);
+    }
+    T(no_errors());
+    teardown();
+}
+
 UTEST(sokol_gfx_d3d11, image_init_data_pitches) {
     setup();
     fill_pattern();
