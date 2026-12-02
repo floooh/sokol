@@ -544,3 +544,63 @@ UTEST(sokol_args, buffer_full_key_only) {
     TSTR(sargs_value_def("ccc", "def"), "def");
     sargs_shutdown();
 }
+
+static char* argv_23[] = { "exe_name", "kvp0=val0", "kvp1", "kvp2='val 2'" };
+UTEST(sokol_args, equals) {
+    sargs_setup(&(sargs_desc){
+        .argc = NUM_ARGS(argv_23),
+        .argv = argv_23,
+    });
+    T(sargs_isvalid());
+    T(sargs_equals("kvp0", "val0"));
+    T(!sargs_equals("kvp0", "val"));
+    T(!sargs_equals("kvp0", "val00"));
+    T(!sargs_equals("kvp0", ""));
+    // a key-only arg has an empty value
+    T(sargs_equals("kvp1", ""));
+    T(!sargs_equals("kvp1", "val1"));
+    T(sargs_equals("kvp2", "val 2"));
+    // a missing key has an empty value
+    T(sargs_equals("kvp3", ""));
+    T(!sargs_equals("kvp3", "val3"));
+    sargs_shutdown();
+}
+
+static char* argv_24[] = { "exe_name", "kvp0=true", "kvp1=yes", "kvp2=on", "kvp3", "kvp4=false", "kvp5=no", "kvp6=off", "kvp7=TRUE", "kvp8=1" };
+UTEST(sokol_args, boolean) {
+    sargs_setup(&(sargs_desc){
+        .argc = NUM_ARGS(argv_24),
+        .argv = argv_24,
+    });
+    T(sargs_isvalid());
+    T(sargs_num_args() == 9);
+    T(sargs_boolean("kvp0"));
+    T(sargs_boolean("kvp1"));
+    T(sargs_boolean("kvp2"));
+    T(sargs_boolean("kvp3"));
+    T(!sargs_boolean("kvp4"));
+    T(!sargs_boolean("kvp5"));
+    T(!sargs_boolean("kvp6"));
+    // the compare is case-sensitive and only accepts the listed strings
+    T(!sargs_boolean("kvp7"));
+    T(!sargs_boolean("kvp8"));
+    // a missing key is false
+    T(!sargs_boolean("kvp9"));
+    sargs_shutdown();
+}
+
+UTEST(sokol_args, index_out_of_range) {
+    sargs_setup(&(sargs_desc){
+        .argc = NUM_ARGS(argv_1),
+        .argv = argv_1,
+    });
+    T(sargs_isvalid());
+    T(sargs_num_args() == 3);
+    TSTR(sargs_key_at(-1), "");
+    TSTR(sargs_value_at(-1), "");
+    TSTR(sargs_key_at(3), "");
+    TSTR(sargs_value_at(3), "");
+    TSTR(sargs_key_at(16), "");
+    TSTR(sargs_value_at(16), "");
+    sargs_shutdown();
+}
