@@ -1,5 +1,28 @@
 ## Updates
 
+### 02-Dec-2026
+
+- some code cleanup and bug fixes in sokol_app.h:
+    - linux: the sokol-app Linux backend no longer crashes on shutdown when a custom
+      mouse cursor was still bound (also see PR https://github.com/floooh/sokol/pull/1650,
+      many thanks for @jiangbo for noticing this issue and providing a suggested fix)
+    - the shutdown code has been cleaned up across all platforms (e.g.
+      custom mouse cursors are now generally deinitialized before the window system
+      glue is teared down)
+    - macOS+iOS: various minor lifetime issue cleanups for non-ARC builds
+    - windows: sokol_main() now always gets UTF-8 encoded cmdline args, also
+      when the main() entry point is enforced via `SOKOL_WIN32_FORCE_MAIN`
+    - all public sokol_app.h functions except `sapp_is_valid()` and
+      and `sapp_android_get_native_activity()` assert for `_sapp.valid`
+      now
+    - private sokol-app functions no longer call public API functions,
+      and with this, some code restructuring (which makes the PR look
+      bigger than it actually is)
+    - the various platform entry points (main and WinMain) were cleaned
+      up, unified and moved to the end of sokol_app.h
+
+  PR: https://github.com/floooh/sokol/pull/1659
+
 ### 21-Nov-2026
 
 - sokol_gfx.h: added indirect draw and dispatch on backends with
