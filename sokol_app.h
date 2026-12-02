@@ -6817,7 +6817,7 @@ _SOKOL_PRIVATE void _sapp_macos_mtl_transition_to_visible(void) {
 
 _SOKOL_PRIVATE void _sapp_macos_mtl_init(void) {
     _sapp.mtl.device = MTLCreateSystemDefaultDevice();
-    _sapp.mtl.layer = [CAMetalLayer layer];
+    _sapp.mtl.layer = [[CAMetalLayer alloc] init];
     _sapp.mtl.layer.device = _sapp.mtl.device;
     _sapp.mtl.layer.magnificationFilter = kCAFilterNearest;
     _sapp.mtl.layer.opaque = _sapp.desc.composite_mode == SAPP_COMPOSITEMODE_OPAQUE;
@@ -6918,7 +6918,7 @@ _SOKOL_PRIVATE void _sapp_ios_mtl_init(UIWindowScene* windowScene) {
         _sapp.ios.view.multipleTouchEnabled = YES;
     #endif
 
-    _sapp.mtl.layer = [CAMetalLayer layer];
+    _sapp.mtl.layer = [[CAMetalLayer alloc] init];
     _sapp.mtl.layer.device = _sapp.mtl.device;
     // NOTE: hardwired to opaque is intended on iOS
     _sapp.mtl.layer.opaque = YES;
@@ -6977,7 +6977,7 @@ _SOKOL_PRIVATE bool _sapp_ios_mtl_update_framebuffer_dimensions(CGRect screen_re
 #if defined(_SAPP_MACOS) && defined(SOKOL_WGPU)
 _SOKOL_PRIVATE void _sapp_macos_wgpu_init(void) {
     const NSInteger max_fps = [NSScreen.mainScreen maximumFramesPerSecond];
-    _sapp.macos.wgpu.mtl_layer = [CAMetalLayer layer];
+    _sapp.macos.wgpu.mtl_layer = [[CAMetalLayer alloc] init];
     _sapp.macos.wgpu.mtl_layer.magnificationFilter = kCAFilterNearest;
     _sapp.macos.wgpu.mtl_layer.opaque = true;
     // NOTE: might experiment with this, valid values are 2 or 3 (default: 3), I don't see any difference tbh
@@ -6995,7 +6995,11 @@ _SOKOL_PRIVATE void _sapp_macos_wgpu_init(void) {
 }
 
 _SOKOL_PRIVATE void _sapp_macos_wgpu_discard_state(void) {
-    _SAPP_OBJC_RELEASE(_sapp.macos.wgpu.display_link);
+    if (nil != _sapp.macos.wgpu.display_link) {
+        [_sapp.macos.wgpu.display_link invalidate];
+        // NOTE: the run loop held the only strong reference to the display link
+        _sapp.macos.wgpu.display_link = nil;
+    }
     _SAPP_OBJC_RELEASE(_sapp.macos.wgpu.mtl_layer);
     _sapp_wgpu_discard();
 }
