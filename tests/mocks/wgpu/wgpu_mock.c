@@ -121,6 +121,7 @@ static const fmt_info_t g_fmt_table[] = {
     { WGPUTextureFormat_RGBA32Float, WGPUTextureFormat_RGBA32Float, 1, 1, 16, F_F32 },
     { WGPUTextureFormat_RGBA32Uint, WGPUTextureFormat_RGBA32Uint, 1, 1, 16, F_UINT },
     { WGPUTextureFormat_RGBA32Sint, WGPUTextureFormat_RGBA32Sint, 1, 1, 16, F_SINT },
+    { WGPUTextureFormat_Depth16Unorm, WGPUTextureFormat_Depth16Unorm, 1, 1, 2, F_DEPTH },
     { WGPUTextureFormat_Depth32Float, WGPUTextureFormat_Depth32Float, 1, 1, 4, F_DEPTH },
     { WGPUTextureFormat_Depth32FloatStencil8, WGPUTextureFormat_Depth32FloatStencil8, 1, 1, 8, F_DEPTH|F_STENCIL },
     { WGPUTextureFormat_BC1RGBAUnorm, WGPUTextureFormat_BC1RGBAUnorm, 4, 4, 8, F_COMP },

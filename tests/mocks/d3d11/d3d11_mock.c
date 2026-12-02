@@ -232,6 +232,7 @@ static HRESULT dev_CheckFormatSupport(ID3D11Device* self, DXGI_FORMAT fmt, UINT*
               | D3D11_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET
               | D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW;
     switch (fmt) {
+        case DXGI_FORMAT_D16_UNORM:
         case DXGI_FORMAT_D32_FLOAT:
         case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
             caps |= D3D11_FORMAT_SUPPORT_DEPTH_STENCIL;
