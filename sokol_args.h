@@ -108,6 +108,9 @@
         \r  - carriage return
         \t  - tab
         \\  - escaped backslash
+        \"  - escaped double quote
+        \'  - escaped single quote
+        \<space> - escaped space
 
     (more escape codes may be added in the future).
 
@@ -598,9 +601,15 @@ _SOKOL_PRIVATE bool _sargs_parse_carg(const char* src) {
     char c;
     while (0 != (c = *src++)) {
         if (_sargs_in_escape()) {
-            c = _sargs_escape(c);
+            // an escaped char is always part of the value
+            _sargs_putc(_sargs_escape(c));
             _sargs_end_escape();
-        } else if (_sargs_is_escape(c) && _sargs_parsing_val()) {
+            continue;
+        } else if (_sargs_is_escape(c) && (_sargs_parsing_val() || _sargs_val_expected())) {
+            // an escape can also be the first char of a value
+            if (_sargs_val_expected()) {
+                _sargs_start_val();
+            }
             _sargs_start_escape();
             continue;
         }
@@ -608,11 +617,16 @@ _SOKOL_PRIVATE bool _sargs_parse_carg(const char* src) {
             if (!_sargs_is_whitespace(c)) {
                 // start of key, value or separator
                 if (_sargs_is_separator(c)) {
-                    // skip separator and expect value
-                    _sargs_expect_val();
+                    // only accept separator after a key, skip stray separators
+                    if (0 != (_sargs.parse_state & _SARGS_EXPECT_SEP)) {
+                        _sargs_expect_val();
+                    }
                     continue;
                 } else if (_sargs_key_expected()) {
-                    // start of new key
+                    // start of new key, stop parsing if args array is full
+                    if (_sargs.num_args >= _sargs.max_args) {
+                        return false;
+                    }
                     _sargs_start_key();
                 } else if (_sargs_val_expected()) {
                     // start of value
@@ -657,6 +671,8 @@ _SOKOL_PRIVATE bool _sargs_parse_carg(const char* src) {
         }
         _sargs_putc(c);
     }
+    // a trailing backslash escapes nothing, drop it
+    _sargs_end_escape();
     if (_sargs_parsing_key()) {
         _sargs_end_key();
         _sargs_expect_sep_or_key();
@@ -671,7 +687,10 @@ _SOKOL_PRIVATE bool _sargs_parse_cargs(int argc, const char** argv) {
     _sargs_expect_key();
     bool retval = true;
     for (int i = 1; i < argc; i++) {
-        retval &= _sargs_parse_carg(argv[i]);
+        if (!_sargs_parse_carg(argv[i])) {
+            retval = false;
+            break;
+        }
     }
     _sargs.parse_state = 0;
     return retval;
@@ -737,6 +756,7 @@ EM_JS(void, sargs_js_parse_url, (void), {
 SOKOL_API_IMPL void sargs_setup(const sargs_desc* desc) {
     SOKOL_ASSERT(desc);
     _sargs_clear(&_sargs, sizeof(_sargs));
+    _sargs.allocator = desc->allocator;
     _sargs.max_args = _sargs_def(desc->max_args, _SARGS_MAX_ARGS_DEF);
     _sargs.buf_size = _sargs_def(desc->buf_size, _SARGS_BUF_SIZE_DEF);
     SOKOL_ASSERT(_sargs.buf_size > 8);
@@ -744,7 +764,6 @@ SOKOL_API_IMPL void sargs_setup(const sargs_desc* desc) {
     _sargs.buf = (char*) _sargs_malloc_clear((size_t)_sargs.buf_size * sizeof(char));
     // the first character in buf is reserved and always zero, this is the 'empty string'
     _sargs.buf_pos = 1;
-    _sargs.allocator = desc->allocator;
     _sargs.valid = true;
 
     // parse argc/argv
