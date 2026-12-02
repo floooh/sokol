@@ -2720,8 +2720,6 @@ typedef enum sg_pixel_format {
 
     SG_PIXELFORMAT_DEPTH,
     SG_PIXELFORMAT_DEPTH_STENCIL,
-
-    // explicit depth formats, not usable for swapchains
     SG_PIXELFORMAT_DEPTH16,
     SG_PIXELFORMAT_DEPTH32F,
 
@@ -23467,6 +23465,8 @@ _SOKOL_PRIVATE VkFormat _sg_vk_format(sg_pixel_format fmt) {
         case SG_PIXELFORMAT_RGBA32F:        return VK_FORMAT_R32G32B32A32_SFLOAT;
         case SG_PIXELFORMAT_DEPTH:          return VK_FORMAT_D32_SFLOAT;
         case SG_PIXELFORMAT_DEPTH_STENCIL:  return VK_FORMAT_D32_SFLOAT_S8_UINT;
+        case SG_PIXELFORMAT_DEPTH16:        return VK_FORMAT_D16_UNORM;
+        case SG_PIXELFORMAT_DEPTH32F:       return VK_FORMAT_D32_SFLOAT;
         case SG_PIXELFORMAT_BC1_RGBA:       return VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
         case SG_PIXELFORMAT_BC2_RGBA:       return VK_FORMAT_BC2_UNORM_BLOCK;
         case SG_PIXELFORMAT_BC3_RGBA:       return VK_FORMAT_BC3_UNORM_BLOCK;
