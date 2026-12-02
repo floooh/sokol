@@ -7216,6 +7216,7 @@ inline void sg_copy_image_to_image(const sg_copy_image_to_image_desc& desc) { re
         #define GL_PIXEL_UNPACK_BUFFER 0x88EC
         #define GL_DRAW_INDIRECT_BUFFER 0x8F3F
         #define GL_DISPATCH_INDIRECT_BUFFER 0x90EE
+        #define GL_DEPTH_COMPONENT16 0x81A5
     #endif
 
     #ifndef GL_UNSIGNED_INT_2_10_10_10_REV
