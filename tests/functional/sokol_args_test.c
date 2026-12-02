@@ -491,3 +491,56 @@ UTEST(sokol_args, backslash_in_key) {
     TSTR(sargs_value_at(0), "val0");
     sargs_shutdown();
 }
+
+// an unterminated quoted value in the last arg is closed
+static char* argv_20[] = { "exe_name", "kvp0=val0", "kvp1='val1" };
+UTEST(sokol_args, unterminated_quote) {
+    sargs_setup(&(sargs_desc){
+        .argc = NUM_ARGS(argv_20),
+        .argv = argv_20,
+    });
+    T(sargs_isvalid());
+    T(sargs_num_args() == 2);
+    TSTR(sargs_value("kvp0"), "val0");
+    TSTR(sargs_value("kvp1"), "val1");
+    T(_sargs.quote == 0);
+    // the zero after 'val1' is written
+    T(_sargs.buf_pos == 21);
+    sargs_shutdown();
+}
+
+// a single quote char in the last arg gives an empty value
+static char* argv_21[] = { "exe_name", "kvp0='" };
+UTEST(sokol_args, unterminated_empty_quote) {
+    sargs_setup(&(sargs_desc){
+        .argc = NUM_ARGS(argv_21),
+        .argv = argv_21,
+    });
+    T(sargs_isvalid());
+    T(sargs_num_args() == 1);
+    TSTR(sargs_value("kvp0"), "");
+    T(_sargs.quote == 0);
+    sargs_shutdown();
+}
+
+// a key-only arg has an empty value when the buffer is full
+static char* argv_22[] = { "exe_name", "aaaa bbbb cccc" };
+UTEST(sokol_args, buffer_full_key_only) {
+    sargs_setup(&(sargs_desc){
+        .argc = NUM_ARGS(argv_22),
+        .argv = argv_22,
+        .buf_size = 16,
+    });
+    T(sargs_isvalid());
+    T(sargs_num_args() == 3);
+    TSTR(sargs_key_at(0), "aaaa");
+    TSTR(sargs_key_at(1), "bbbb");
+    // the key is truncated, the last 2 buffer bytes are not used
+    TSTR(sargs_key_at(2), "ccc");
+    TSTR(sargs_value_at(0), "");
+    TSTR(sargs_value_at(1), "");
+    TSTR(sargs_value_at(2), "");
+    T(sargs_boolean("ccc"));
+    TSTR(sargs_value_def("ccc", "def"), "def");
+    sargs_shutdown();
+}
