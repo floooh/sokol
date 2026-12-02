@@ -9972,6 +9972,19 @@ _SOKOL_PRIVATE bool _sapp_win32_cursor_in_content_area(void) {
     return PtInRect(&area, pos) == TRUE;
 }
 
+_SOKOL_PRIVATE HCURSOR _sapp_win32_cursor_handle(sapp_mouse_cursor cursor, bool shown) {
+    SOKOL_ASSERT((cursor >= 0) && (cursor < _SAPP_MOUSECURSOR_NUM));
+    if (!shown) {
+        return NULL;
+    }
+    if (_sapp.custom_cursor_bound[cursor]) {
+        SOKOL_ASSERT(_sapp.win32.custom_cursors[cursor]);
+        return _sapp.win32.custom_cursors[cursor];
+    }
+    SOKOL_ASSERT(_sapp.win32.standard_cursors[cursor]);
+    return _sapp.win32.standard_cursors[cursor];
+}
+
 _SOKOL_PRIVATE void _sapp_win32_update_cursor(sapp_mouse_cursor cursor, bool shown, bool skip_area_test) {
     SOKOL_ASSERT((cursor >= 0) && (cursor < _SAPP_MOUSECURSOR_NUM));
 
@@ -9981,18 +9994,7 @@ _SOKOL_PRIVATE void _sapp_win32_update_cursor(sapp_mouse_cursor cursor, bool sho
             return;
         }
     }
-    HCURSOR cursor_handle = NULL;
-    if (shown) {
-        if (_sapp.custom_cursor_bound[cursor]) {
-            SOKOL_ASSERT(_sapp.win32.custom_cursors[cursor]);
-            cursor_handle = _sapp.win32.custom_cursors[cursor];
-            SOKOL_ASSERT(0 != cursor_handle);
-        } else {
-            cursor_handle = _sapp.win32.standard_cursors[cursor];
-            SOKOL_ASSERT(0 != cursor_handle);
-        }
-    }
-    SetCursor(cursor_handle);
+    SetCursor(_sapp_win32_cursor_handle(cursor, shown));
 }
 
 _SOKOL_PRIVATE void _sapp_win32_capture_mouse(uint8_t btn_mask) {
@@ -11039,10 +11041,13 @@ _SOKOL_PRIVATE void _sapp_win32_destroy_custom_mouse_cursor(sapp_mouse_cursor cu
     HCURSOR win32_cursor = _sapp.win32.custom_cursors[cursor];
     SOKOL_ASSERT(win32_cursor);
     _sapp.win32.custom_cursors[cursor] = 0;
-    // NOTE: DestroyIcon() may return zero (failure) if the cursor is currently in
-    // use. Normally that shouldn't happen since when attempting to unbind the
-    // current cursor it will be hidden first, but since there might be other edge
-    // cases we just log a warning but don't fail hard
+    // NOTE: a cursor which is still selected via SetCursor() can't be destroyed,
+    // this can happen independently from the current mouse position (e.g. with
+    // mouse capture active, or when SetCursor() had been skipped because the
+    // mouse was outside the client area)
+    if (GetCursor() == win32_cursor) {
+        SetCursor(_sapp_win32_cursor_handle(_sapp.mouse.current_cursor, _sapp.mouse.shown));
+    }
     BOOL res = DestroyIcon(win32_cursor);
     if (!res) {
         _SAPP_WARN(WIN32_DESTROYICON_FOR_CURSOR_FAILED);
