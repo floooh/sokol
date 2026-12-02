@@ -6843,6 +6843,11 @@ _SOKOL_PRIVATE void _sapp_macos_mtl_init(void) {
 
 _SOKOL_PRIVATE void _sapp_macos_mtl_discard_state(void) {
     _sapp_macos_mtl_stop_display_link();
+    if (nil != _sapp.mtl.display_link) {
+        [_sapp.mtl.display_link invalidate];
+        // NOTE: the run loop held the only strong reference to the display link
+        _sapp.mtl.display_link = nil;
+    }
     _sapp_macos_mtl_stop_obscured_timer();
     _sapp_mtl_swapchain_destroy();
     _SAPP_OBJC_RELEASE(_sapp.mtl.layer);
