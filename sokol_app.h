@@ -2874,6 +2874,11 @@ typedef struct {
         CADisplayLink* display_link;
     } wgpu;
     #endif
+    #if defined(SOKOL_GLCORE)
+    struct {
+        NSTimer* timer;
+    } gl;
+    #endif
 } _sapp_macos_t;
 
 #endif // _SAPP_MACOS
@@ -7073,17 +7078,20 @@ _SOKOL_PRIVATE void _sapp_macos_gl_init(NSRect window_rect) {
         [_sapp.macos.view setWantsBestResolutionOpenGLSurface:NO];
     }
 
-    NSTimer* timer_obj = [NSTimer timerWithTimeInterval:0.001
+    _sapp.macos.gl.timer = [NSTimer timerWithTimeInterval:0.001
         target:_sapp.macos.view
         selector:@selector(timerFired:)
         userInfo:nil
         repeats:YES];
-    [[NSRunLoop currentRunLoop] addTimer:timer_obj forMode:NSDefaultRunLoopMode];
-    timer_obj = nil;
+    [[NSRunLoop currentRunLoop] addTimer:_sapp.macos.gl.timer forMode:NSDefaultRunLoopMode];
 }
 
 _SOKOL_PRIVATE void _sapp_macos_gl_discard_state(void) {
-    // nothing to do here
+    if (_sapp.macos.gl.timer) {
+        [_sapp.macos.gl.timer invalidate];
+        // NOTE: the run loop holds the only strong reference to the timer object
+        _sapp.macos.gl.timer = nil;
+    }
 }
 
 _SOKOL_PRIVATE bool _sapp_macos_gl_update_framebuffer_dimensions(NSRect view_bounds) {
