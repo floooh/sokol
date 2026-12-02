@@ -6914,7 +6914,7 @@ _SOKOL_PRIVATE void _sapp_ios_mtl_start_display_link(void) {
 _SOKOL_PRIVATE void _sapp_ios_mtl_stop_display_link(void) {
     if (nil != _sapp.mtl.display_link) {
         [_sapp.mtl.display_link invalidate];
-        // NOTE: the run-loop held the only strong reference to the display link
+        // NOTE: the run loop holds the only strong reference to the display link
         _sapp.mtl.display_link = nil;
     }
 }
@@ -7087,7 +7087,7 @@ _SOKOL_PRIVATE void _sapp_macos_gl_init(NSRect window_rect) {
 }
 
 _SOKOL_PRIVATE void _sapp_macos_gl_discard_state(void) {
-    if (_sapp.macos.gl.timer) {
+    if (nil != _sapp.macos.gl.timer) {
         [_sapp.macos.gl.timer invalidate];
         // NOTE: the run loop holds the only strong reference to the timer object
         _sapp.macos.gl.timer = nil;
@@ -7282,7 +7282,7 @@ _SOKOL_PRIVATE void _sapp_macos_init_keytable(void) {
 }
 
 _SOKOL_PRIVATE void _sapp_macos_discard_state(void) {
-    // NOTE: these nils only matter on non-ARC builds
+    // NOTE: unhook delegates before releasing them (not critical, just a defensive measure)
     NSApp.delegate = nil;
     _sapp.macos.window.delegate = nil;
     // NOTE: it's safe to call [release] on a nil object
@@ -8182,7 +8182,7 @@ static void _sapp_gl_make_current(void) {
 //>>ios
 #if defined(_SAPP_IOS)
 _SOKOL_PRIVATE void _sapp_ios_discard_state(void) {
-    // NOTE: these nils only matter on non-ARC builds
+    // NOTE: unhook delegates before releasing them (not critical, just a defensive measure)
     _sapp.ios.textfield.delegate = nil;
     // NOTE: it's safe to call [release] on a nil object
     _SAPP_OBJC_RELEASE(_sapp.ios.textfield_dlg);
