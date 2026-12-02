@@ -36,6 +36,12 @@
   Issue: https://github.com/floooh/sokol/issues/1663
   PR: https://github.com/floooh/sokol/pull/1667
 
+- sokol_args.h: various code review fixes and improved testing
+  (details are in the PR description)
+
+  Issue: https://github.com/floooh/sokol/issues/1660
+  PR: https://github.com/floooh/sokol/pull/1668
+
 ### 21-Nov-2026
 
 - sokol_gfx.h: added indirect draw and dispatch on backends with
