@@ -13020,12 +13020,14 @@ _SOKOL_PRIVATE sg_resource_state _sg_gl_create_view(_sg_view_t* view, const sg_v
         glBindFramebuffer(GL_FRAMEBUFFER, view->gl.msaa_resolve_frame_buffer);
         _sg_gl_fb_attach_texture(view, GL_COLOR_ATTACHMENT0);
         if (!_sg_gl_check_framebuffer_status(GL_FRAMEBUFFER)) {
+            // restore original framebuffer binding before early return
+            glBindFramebuffer(GL_FRAMEBUFFER, gl_orig_fb);
             return SG_RESOURCESTATE_FAILED;
         }
         // setup color attachments for the framebuffer
         static const GLenum gl_draw_buf = GL_COLOR_ATTACHMENT0;
         glDrawBuffers(1, &gl_draw_buf);
-        // bind original framebuffer
+        // restore original framebuffer binding
         glBindFramebuffer(GL_FRAMEBUFFER, gl_orig_fb);
     }
     _SG_GL_CHECK_ERROR();
@@ -13209,10 +13211,9 @@ _SOKOL_PRIVATE void _sg_gl_begin_pass(const sg_pass* pass, const _sg_attachments
             glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, 0);
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
         }
-        if (!_sg_gl_check_framebuffer_status(GL_FRAMEBUFFER)) {
-            _sg.cur_pass.valid = false;
-            return;
-        }
+        // NOTE: in old versions there was a framebuffer completeness
+        // check with early return here. This turned out to cause spurious
+        // frame spikes on WebGL (see: https://github.com/floooh/sokol/issues/1661)
         GLenum gl_draw_bufs[SG_MAX_COLOR_ATTACHMENTS];
         SOKOL_ASSERT(_sg.limits.max_color_attachments <= SG_MAX_COLOR_ATTACHMENTS);
         for (int i = 0; i < _sg.limits.max_color_attachments; i++) {
@@ -14198,9 +14199,6 @@ _SOKOL_PRIVATE void _sg_gl_copy_image_to_image(_sg_image_t* src_img, _sg_image_t
     for (int i = 0; i < desc->size.num_slices; i++) {
         _sg_gl_fb_attach_image_slice(GL_READ_FRAMEBUFFER, gl_att_type, src_img, src_mip, src_slice + i);
         _sg_gl_fb_attach_image_slice(GL_DRAW_FRAMEBUFFER, gl_att_type, dst_img, dst_mip, dst_slice + i);
-        if (!_sg_gl_check_framebuffer_status(GL_READ_FRAMEBUFFER) || !_sg_gl_check_framebuffer_status(GL_DRAW_FRAMEBUFFER)) {
-            break;
-        }
         glBlitFramebuffer(src_x0, src_y0, src_x1, src_y1, dst_x0, dst_y0, dst_x1, dst_y1, gl_mask, GL_NEAREST);
     }
     // detach, otherwise some drivers fail on a later color- vs depth-attachment switch
