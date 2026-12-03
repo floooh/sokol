@@ -1,5 +1,19 @@
 ## Updates
 
+### 03-Dec-2026
+
+- sokol_gfx.h gl: removed two hot-path framebuffer-completeness checks
+  (one in `sg_begin_pass()` and one in `sg_copy_image_to_image()`).
+  Turns out that these calls may be quite expensive on WebGL2, and they
+  don't really add any value since the sokol-gfx validation layer
+  catches most of the issues which would lead to an incomplete framebuffer
+  anyway.
+
+  Issue: https://github.com/floooh/sokol/issues/1661
+  PR: https://github.com/floooh/sokol/pull/1669
+
+  Many thanks to @jiangbo for catching the issue!
+
 ### 02-Dec-2026
 
 - some code cleanup and bug fixes in sokol_app.h:

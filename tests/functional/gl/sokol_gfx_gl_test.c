@@ -3967,7 +3967,7 @@ UTEST(sokol_gfx_gl, shader_texture_sampler_name_not_found) {
 }
 
 //------------------------------------------------------------------------------
-//  framebuffer completeness errors
+//  framebuffer completeness errors (only checked on resolve view creation)
 //------------------------------------------------------------------------------
 UTEST(sokol_gfx_gl, framebuffer_status_errors) {
     const struct { GLenum status; sg_log_item item; } cases[] = {
@@ -3980,23 +3980,58 @@ UTEST(sokol_gfx_gl, framebuffer_status_errors) {
     };
     setup();
     sg_image img = sg_make_image(&(sg_image_desc){
-        .width = 16, .height = 16, .pixel_format = SG_PIXELFORMAT_RGBA8, .usage.color_attachment = true,
+        .width = 16, .height = 16, .pixel_format = SG_PIXELFORMAT_RGBA8, .usage.resolve_attachment = true,
     });
-    sg_view att = sg_make_view(&(sg_view_desc){ .color_attachment.image = img });
+    const int fb_before = gl_mock_live_objects(GL_MOCK_OBJ_FRAMEBUFFER);
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         reset_log();
         gl_mock_set_framebuffer_status(cases[i].status);
-        sg_begin_pass(&(sg_pass){ .attachments.colors[0] = att });
+        const GLuint bound_fb = gl_mock_bindings()->draw_framebuffer;
+        sg_view v = sg_make_view(&(sg_view_desc){ .resolve_attachment.image = img });
+        T(sg_query_view_state(v) == SG_RESOURCESTATE_FAILED);
         T(logged(cases[i].item));
-        sg_end_pass();
+        // original framebuffer binding is restored on failure
+        T(gl_mock_bindings()->draw_framebuffer == bound_fb);
+        sg_destroy_view(v);
+        T(gl_mock_live_objects(GL_MOCK_OBJ_FRAMEBUFFER) == fb_before);
     }
     // a complete framebuffer works again
     gl_mock_set_framebuffer_status(GL_FRAMEBUFFER_COMPLETE);
     reset_log();
-    sg_begin_pass(&(sg_pass){ .attachments.colors[0] = att });
-    sg_end_pass();
-    sg_commit();
+    sg_view v = sg_make_view(&(sg_view_desc){ .resolve_attachment.image = img });
+    T(sg_query_view_state(v) == SG_RESOURCESTATE_VALID);
     T(no_errors());
+    sg_destroy_view(v);
+    sg_destroy_image(img);
+    teardown();
+}
+
+// no completeness check in sg_begin_pass() and sg_copy_image_to_image(),
+// glCheckFramebufferStatus() may stall on WebGL (issue #1661)
+UTEST(sokol_gfx_gl, framebuffer_status_not_checked_in_pass_and_copy) {
+    setup();
+    sg_image img = sg_make_image(&(sg_image_desc){
+        .width = 16, .height = 16, .pixel_format = SG_PIXELFORMAT_RGBA8, .usage.color_attachment = true,
+    });
+    sg_view att = sg_make_view(&(sg_view_desc){ .color_attachment.image = img });
+    sg_image src = make_copy_image(SG_IMAGETYPE_2D, 16, 16, 1, 1, SG_PIXELFORMAT_RGBA8, COPY_SRC_USAGE);
+    sg_image dst = make_copy_image(SG_IMAGETYPE_2D, 16, 16, 1, 1, SG_PIXELFORMAT_RGBA8, COPY_DST_USAGE);
+    gl_mock_set_framebuffer_status(GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT);
+    gl_mock_clear_calls();
+    sg_begin_pass(&(sg_pass){ .attachments.colors[0] = att });
+    // pass setup is not aborted
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glDrawBuffers) == 1);
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glClearBufferfv) == 1);
+    sg_end_pass();
+    sg_copy_image_to_image(&(sg_copy_image_to_image_desc){ .src.image = src, .dst.image = dst });
+    #if !TEST_HAS_COPYIMAGE_RELAXED
+        T(gl_mock_count_calls(GL_MOCK_FUNC_glBlitFramebuffer) == 1);
+    #endif
+    sg_commit();
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glCheckFramebufferStatus) == 0);
+    T(no_errors());
+    sg_destroy_image(dst);
+    sg_destroy_image(src);
     sg_destroy_view(att);
     sg_destroy_image(img);
     teardown();
