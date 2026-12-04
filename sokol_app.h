@@ -1744,6 +1744,7 @@ typedef struct sapp_allocator {
     _SAPP_LOGITEM_XMACRO(MALLOC_FAILED, "memory allocation failed") \
     _SAPP_LOGITEM_XMACRO(SWAPCHAIN_DEPTHFORMAT_INVALID, "sapp_desc.swapchain.depth_format must be zero, SAPP_PIXELFORMAT_NONE, SAPP_PIXELFORMAT_DEPTH or SAPP_PIXELFORMAT_DEPTH_STENCIL") \
     _SAPP_LOGITEM_XMACRO(MACOS_INVALID_NSOPENGL_PROFILE, "macos: invalid NSOpenGLProfile (valid choices are 1.0 and 4.1)") \
+    _SAPP_LOGITEM_XMACRO(MACOS_GETBUNDLE_HITOOLBOX_FAILED, "macos: CFBundleGetBundleWithIdentifier() failed for com.apple.HIToolbox") \
     _SAPP_LOGITEM_XMACRO(METAL_CREATE_SWAPCHAIN_DEPTH_TEXTURE_FAILED, "metal: failed to create swapchain depth-buffer texture") \
     _SAPP_LOGITEM_XMACRO(METAL_CREATE_SWAPCHAIN_MSAA_TEXTURE_FAILED, "metal: failed to create swapchain msaa texture") \
     _SAPP_LOGITEM_XMACRO(WIN32_LOAD_OPENGL32_DLL_FAILED, "failed loading opengl32.dll") \
@@ -2225,6 +2226,8 @@ SOKOL_APP_API_DECL float sapp_dpi_scale(void);
 SOKOL_APP_API_DECL void sapp_show_keyboard(bool show);
 /* return true if the mobile device onscreen keyboard is currently shown */
 SOKOL_APP_API_DECL bool sapp_keyboard_shown(void);
+/* convert a key code to localized unicode code point */
+SOKOL_APP_API_DECL uint32_t sapp_keycode_to_unicode(sapp_keycode key);
 /* query fullscreen mode */
 SOKOL_APP_API_DECL bool sapp_is_fullscreen(void);
 /* toggle fullscreen mode */
@@ -2620,7 +2623,6 @@ inline void sapp_run(const sapp_desc& desc) { return sapp_run(&desc); }
     #define _SAPP_CLEAR_ARC_STRUCT(type, item) { _sapp_clear(&item, sizeof(item)); }
 #endif
 
-
 //>>timing
 typedef struct {
     #if defined(_SAPP_APPLE)
@@ -2859,6 +2861,11 @@ typedef struct {
     @end
 #endif // SOKOL_GLCORE
 
+// HIToolbox functions, loaded at runtime to prevent a Carbon link dependency
+typedef CFTypeRef (*_sapp_macos_tis_copy_input_source_t)(void);
+typedef void* (*_sapp_macos_tis_get_input_source_property_t)(CFTypeRef input_source, CFStringRef property_key);
+typedef UInt8 (*_sapp_macos_lm_get_kbd_type_t)(void);
+
 typedef struct {
     uint32_t flags_changed_store;
     uint8_t mouse_buttons;
@@ -2870,6 +2877,16 @@ typedef struct {
     _sapp_macos_view* view;
     NSCursor* standard_cursors[_SAPP_MOUSECURSOR_NUM];
     NSCursor* custom_cursors[_SAPP_MOUSECURSOR_NUM];
+    // tis: 'text input sources' state, used for sapp_keycode_to_unicode()
+    struct {
+        bool valid;
+        CFStringRef prop_unicode_key_layout_data;
+        _sapp_macos_tis_copy_input_source_t copy_current_keyboard_layout_input_source;
+        _sapp_macos_tis_get_input_source_property_t get_input_source_property;
+        _sapp_macos_lm_get_kbd_type_t get_kbd_type;
+        CFTypeRef input_source; // cached current keyboard layout (retained)
+        CFDataRef layout_data;  // owned by input_source
+    } tis;
     #if defined(SOKOL_WGPU)
     struct {
         CAMetalLayer* mtl_layer;
@@ -3380,6 +3397,7 @@ typedef struct {
     char window_title[_SAPP_MAX_TITLE_LENGTH];      // UTF-8
     wchar_t window_title_wide[_SAPP_MAX_TITLE_LENGTH];   // UTF-32 or UCS-2 */
     sapp_keycode keycodes[SAPP_MAX_KEYCODES];
+    int scancodes[SAPP_MAX_KEYCODES];
     bool custom_cursor_bound[_SAPP_MOUSECURSOR_NUM]; // true if a custom mouse cursor is bound on that slot
 } _sapp_t;
 static _sapp_t _sapp;
@@ -3782,6 +3800,19 @@ _SOKOL_PRIVATE void _sapp_setup_default_icon(void) {
         dst += dim * dim;
     }
     SOKOL_ASSERT(dst == dst_end);
+}
+
+_SOKOL_PRIVATE void _sapp_init_scancodes(void) {
+    for (int i = 0; i < SAPP_MAX_KEYCODES; i++) {
+        _sapp.scancodes[i] = -1;
+    }
+    for (int sc = 0; sc < SAPP_MAX_KEYCODES; sc++) {
+        const sapp_keycode key = _sapp.keycodes[sc];
+        SOKOL_ASSERT((key >= 0) && ((int)key < SAPP_MAX_KEYCODES));
+        if ((key != SAPP_KEYCODE_INVALID) && _sapp.scancodes[key] == -1) {
+            _sapp.scancodes[key] = sc;
+        }
+    }
 }
 
 //>>wgpu
@@ -7285,6 +7316,106 @@ _SOKOL_PRIVATE void _sapp_macos_init_keytable(void) {
     _sapp.keycodes[0x4E] = SAPP_KEYCODE_KP_SUBTRACT;
 }
 
+// returns cached layout data of current keyboard layout
+_SOKOL_PRIVATE CFDataRef _sapp_macos_current_layout_data(void) {
+    if (!_sapp.macos.tis.valid) {
+        return 0;
+    }
+    CFTypeRef input_source = _sapp.macos.tis.copy_current_keyboard_layout_input_source();
+    if (0 == input_source) {
+        return 0;
+    }
+    if (input_source == _sapp.macos.tis.input_source) {
+        // layout did not change, release extra reference
+        CFRelease(input_source);
+    } else {
+        // layout changed, replace cached input source and layout data
+        if (_sapp.macos.tis.input_source) {
+            CFRelease(_sapp.macos.tis.input_source);
+        }
+        _sapp.macos.tis.input_source = input_source;
+        _sapp.macos.tis.layout_data = (CFDataRef)_sapp.macos.tis.get_input_source_property(input_source, _sapp.macos.tis.prop_unicode_key_layout_data);
+    }
+    return _sapp.macos.tis.layout_data;
+}
+
+_SOKOL_PRIVATE void _sapp_macos_discard_tis(void) {
+    if (_sapp.macos.tis.input_source) {
+        CFRelease(_sapp.macos.tis.input_source);
+        _sapp.macos.tis.input_source = 0;
+        _sapp.macos.tis.layout_data = 0;
+    }
+}
+
+// dynamically load required HIToolbox functions
+_SOKOL_PRIVATE void _sapp_macos_init_tis(void) {
+    CFBundleRef bundle = CFBundleGetBundleWithIdentifier(CFSTR("com.apple.HIToolbox"));
+    if (bundle == 0) {
+        _SAPP_WARN(MACOS_GETBUNDLE_HITOOLBOX_FAILED);
+        return;
+    }
+    CFStringRef* prop = (CFStringRef*)CFBundleGetDataPointerForName(bundle, CFSTR("kTISPropertyUnicodeKeyLayoutData"));
+    _sapp.macos.tis.copy_current_keyboard_layout_input_source = (_sapp_macos_tis_copy_input_source_t)
+        CFBundleGetFunctionPointerForName(bundle, CFSTR("TISCopyCurrentKeyboardLayoutInputSource"));
+    _sapp.macos.tis.get_input_source_property = (_sapp_macos_tis_get_input_source_property_t)
+        CFBundleGetFunctionPointerForName(bundle, CFSTR("TISGetInputSourceProperty"));
+    _sapp.macos.tis.get_kbd_type = (_sapp_macos_lm_get_kbd_type_t)
+        CFBundleGetFunctionPointerForName(bundle, CFSTR("LMGetKbdType"));
+    if (prop &&
+        _sapp.macos.tis.copy_current_keyboard_layout_input_source &&
+        _sapp.macos.tis.get_input_source_property &&
+        _sapp.macos.tis.get_kbd_type)
+    {
+        _sapp.macos.tis.prop_unicode_key_layout_data = *prop;
+        _sapp.macos.tis.valid = true;
+    }
+    // NOTE: make sure the first TIS call happens on the main thread, otherwise
+    // HIToolbox aborts later in the main thread event loop (undocumented behaviour)
+    _sapp_macos_current_layout_data();
+}
+
+_SOKOL_PRIVATE uint32_t _sapp_macos_keycode_to_unicode(sapp_keycode key) {
+    const int scancode = _sapp.scancodes[key];
+    if (scancode < 0) {
+        return 0;
+    }
+    uint32_t chr = 0;
+    CFDataRef layout_data = _sapp_macos_current_layout_data();
+    if (layout_data) {
+        UInt32 dead_key_state = 0;
+        UniChar chars[4];
+        UniCharCount num_chars = 0;
+        const OSStatus res = UCKeyTranslate(
+            (const UCKeyboardLayout*)CFDataGetBytePtr(layout_data),
+            (UInt16)scancode,
+            kUCKeyActionDisplay,
+            0, // no modifiers
+            _sapp.macos.tis.get_kbd_type(),
+            kUCKeyTranslateNoDeadKeysMask,
+            &dead_key_state,
+            4,
+            &num_chars,
+            chars);
+        if (res == noErr) {
+            if (num_chars == 1) {
+                chr = chars[0];
+            } else if ((num_chars == 2) &&
+                CFStringIsSurrogateHighCharacter(chars[0]) &&
+                CFStringIsSurrogateLowCharacter(chars[1]))
+            {
+                chr = CFStringGetLongCharacterForSurrogatePair(chars[0], chars[1]);
+            } else if (num_chars > 1) {
+                chr = 0xFFFD;
+            }
+        }
+    }
+    // filter control characters and DEL
+    if ((chr < 0x20) || (chr == 0x7F)) {
+        chr = 0;
+    }
+    return chr;
+}
+
 _SOKOL_PRIVATE void _sapp_macos_discard_state(void) {
     // NOTE: unhook delegates before releasing them (not critical, just a defensive measure)
     NSApp.delegate = nil;
@@ -7295,6 +7426,7 @@ _SOKOL_PRIVATE void _sapp_macos_discard_state(void) {
         // NOTE: removeMonitor also releases the object
         _sapp.macos.keyup_monitor = nil;
     }
+    _sapp_macos_discard_tis();
     _SAPP_OBJC_RELEASE(_sapp.macos.tracking_area);
     _SAPP_OBJC_RELEASE(_sapp.macos.app_dlg);
     _SAPP_OBJC_RELEASE(_sapp.macos.win_dlg);
@@ -7337,6 +7469,8 @@ _SOKOL_PRIVATE void _sapp_macos_init_cursors(void) {
 _SOKOL_PRIVATE void _sapp_macos_run(const sapp_desc* desc) {
     _sapp_init_state(desc);
     _sapp_macos_init_keytable();
+    _sapp_init_scancodes();
+    _sapp_macos_init_tis();
     [NSApplication sharedApplication];
 
     // set the application dock icon as early as possible, otherwise
@@ -10929,6 +11063,7 @@ _SOKOL_PRIVATE void _sapp_win32_run(const sapp_desc* desc) {
     _sapp_win32_init_console();
     _sapp.win32.is_win10_or_greater = _sapp_win32_is_win10_or_greater();
     _sapp_win32_init_keytable();
+    _sapp_init_scancodes();
     _sapp_win32_utf8_to_wide(_sapp.window_title, _sapp.window_title_wide, sizeof(_sapp.window_title_wide));
     _sapp_win32_init_dpi();
     _sapp_win32_init_cursors();
@@ -14284,6 +14419,7 @@ _SOKOL_PRIVATE void _sapp_linux_run(const sapp_desc* desc) {
     _sapp_x11_create_standard_cursors();
     XkbSetDetectableAutoRepeat(_sapp.x11.display, true, NULL);
     _sapp_x11_init_keytable();
+    _sapp_init_scancodes();
     #if defined(_SAPP_GLX)
         _sapp_glx_init(_sapp_x11_create_window);
     #elif defined(_SAPP_EGL)
@@ -14469,6 +14605,21 @@ _SOKOL_PRIVATE void _sapp_show_keyboard(bool show) {
     _sapp_android_show_keyboard(show);
     #else
     _SOKOL_UNUSED(show);
+    #endif
+}
+
+_SOKOL_PRIVATE uint32_t _sapp_keycode_to_unicode(sapp_keycode key) {
+    #if defined(_SAPP_MACOS)
+    return _sapp_macos_keycode_to_unicode(key);
+    #elif defined(_SAPP_WIN32)
+    return _sapp_win32_keycode_to_unicode(key);
+    #elif defined(_SAPP_LINUX)
+    return _sapp_x11_keycode_to_unicode(key);
+    #elif defined(_SAPP_EMSCRIPTEN)
+    return _sapp_emsc_keycode_to_unicode(key);
+    #else
+    _SOKOL_UNUSED(key);
+    return 0;
     #endif
 }
 
@@ -15141,6 +15292,15 @@ SOKOL_API_IMPL void sapp_show_keyboard(bool show) {
 SOKOL_API_IMPL bool sapp_keyboard_shown(void) {
     SOKOL_ASSERT(_sapp.valid);
     return _sapp.onscreen_keyboard_shown;
+}
+
+SOKOL_API_IMPL uint32_t sapp_keycode_to_unicode(sapp_keycode key) {
+    SOKOL_ASSERT(_sapp.valid);
+    // ignore control characters and keypad keys
+    if ((key < SAPP_KEYCODE_SPACE) || (key > SAPP_KEYCODE_WORLD_2)) {
+        return 0;
+    }
+    return _sapp_keycode_to_unicode(key);
 }
 
 SOKOL_API_IMPL bool sapp_is_fullscreen(void) {
