@@ -7396,10 +7396,11 @@ _SOKOL_PRIVATE void _sapp_macos_mouse_event(sapp_event_type type, sapp_mousebutt
     }
 }
 
-_SOKOL_PRIVATE void _sapp_macos_key_event(sapp_event_type type, sapp_keycode key, bool repeat, uint32_t mod) {
+_SOKOL_PRIVATE void _sapp_macos_key_event(sapp_event_type type, sapp_keycode key, uint32_t chr, bool repeat, uint32_t mod) {
     if (_sapp_events_enabled()) {
         _sapp_init_event(type);
         _sapp.event.key_code = key;
+        _sapp.event.char_code = chr;
         _sapp.event.key_repeat = repeat;
         _sapp.event.modifiers = mod;
         _sapp_call_event(&_sapp.event);
@@ -7653,6 +7654,30 @@ _SOKOL_PRIVATE void _sapp_macos_set_icon(const sapp_icon_desc* icon_desc, int nu
     [dock_tile display];
     _SAPP_OBJC_RELEASE(ns_image);
     CGImageRelease(cg_img);
+}
+
+// return unicode codepoint of a key event with shift applied
+// alt modifier or non-printable returns 0
+_SOKOL_PRIVATE uint32_t _sapp_macos_key_char(NSEvent* ev) {
+    const NSEventModifierFlags flags = ev.modifierFlags;
+    if (flags & NSEventModifierFlagOption) {
+        return 0;
+    }
+    NSString* chars = [ev charactersByApplyingModifiers:(flags & (NSEventModifierFlagShift | NSEventModifierFlagCapsLock))];
+    uint32_t chr = 0;
+    if (chars.length == 1) {
+        chr = [chars characterAtIndex:0];
+    } else if ((chars.length == 2) &&
+        CFStringIsSurrogateHighCharacter([chars characterAtIndex:0]) &&
+        CFStringIsSurrogateLowCharacter([chars characterAtIndex:1]))
+    {
+        chr = CFStringGetLongCharacterForSurrogatePair([chars characterAtIndex:0], [chars characterAtIndex:1]);
+    }
+    // filter ctrl chars, DEL and function key codes (arrows, F-keys, ...)
+    if ((chr < 0x20) || (chr == 0x7F) || ((chr >= 0xF700) && (chr <= 0xF8FF))) {
+        chr = 0;
+    }
+    return chr;
 }
 
 _SOKOL_PRIVATE void _sapp_macos_frame(void) {
@@ -8102,7 +8127,7 @@ static void _sapp_gl_make_current(void) {
         _sapp_gl_make_current();
         const uint32_t mods = _sapp_macos_mods(event);
         const sapp_keycode key_code = _sapp_translate_key(event.keyCode);
-        _sapp_macos_key_event(SAPP_EVENTTYPE_KEY_DOWN, key_code, event.isARepeat, mods);
+        _sapp_macos_key_event(SAPP_EVENTTYPE_KEY_DOWN, key_code, _sapp_macos_key_char(event), event.isARepeat, mods);
         const NSString* chars = event.characters;
         const NSUInteger len = chars.length;
         if (len > 0) {
@@ -8125,7 +8150,6 @@ static void _sapp_gl_make_current(void) {
         }
     }
 }
-
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
     // fixes Ctrl-Tab keydown not triggering a keyDown event
     //
@@ -8139,15 +8163,16 @@ static void _sapp_gl_make_current(void) {
             return NO;
     }
 }
-
 - (void)keyUp:(NSEvent*)event {
-    _sapp_gl_make_current();
-    _sapp_macos_key_event(SAPP_EVENTTYPE_KEY_UP,
-        _sapp_translate_key(event.keyCode),
-        event.isARepeat,
-        _sapp_macos_mods(event));
+    if (_sapp_events_enabled()) {
+        _sapp_gl_make_current();
+        _sapp_macos_key_event(SAPP_EVENTTYPE_KEY_UP,
+            _sapp_translate_key(event.keyCode),
+            _sapp_macos_key_char(event),
+            event.isARepeat,
+            _sapp_macos_mods(event));
+    }
 }
-
 - (void)flagsChanged:(NSEvent*)event {
     const uint32_t old_f = _sapp.macos.flags_changed_store;
     const uint32_t new_f = (uint32_t)event.modifierFlags;
@@ -8171,9 +8196,11 @@ static void _sapp_gl_make_current(void) {
         down = 0 != (new_f & NSEventModifierFlagCommand);
     }
     if (key_code != SAPP_KEYCODE_INVALID) {
+        _sapp_gl_make_current();
         _sapp_macos_key_event(down ? SAPP_EVENTTYPE_KEY_DOWN : SAPP_EVENTTYPE_KEY_UP,
             key_code,
-            false,
+            0,      // char_code
+            false,  // repeat
             _sapp_macos_mods(event));
     }
 }
