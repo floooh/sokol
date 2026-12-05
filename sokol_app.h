@@ -9411,7 +9411,8 @@ static struct {
     { "BracketLeft",    SAPP_KEYCODE_LEFT_BRACKET },
     { "Backslash",      SAPP_KEYCODE_BACKSLASH },
     { "BracketRight",   SAPP_KEYCODE_RIGHT_BRACKET },
-    { "Quote",          SAPP_KEYCODE_GRAVE_ACCENT },    // FIXME: ???
+    { "Quote",          SAPP_KEYCODE_APOSTROPHE },
+    { "IntlBackslash",  SAPP_KEYCODE_WORLD_1 },
     { 0, SAPP_KEYCODE_INVALID },
 };
 
