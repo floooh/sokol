@@ -295,8 +295,6 @@ typedef struct {
 
 typedef struct {
     bool open;
-    bool keycode_to_unicode;
-    sapp_keycode last_keycode;
     sapp_event events[_SAPP_EVENTTYPE_NUM];
 } _sappimgui_event_window_t;
 
@@ -624,30 +622,6 @@ _SOKOL_PRIVATE const char* _sappimgui_androidtooltype_string(sapp_android_toolty
     }
 }
 
-// small helper to encode a unicode code point as UTF-8, dst needs room for 5 bytes
-_SOKOL_PRIVATE const char* _sappimgui_codepoint_to_utf8(uint32_t c, char* dst) {
-    if (c < 0x80) {
-        dst[0] = (char)c;
-        dst[1] = 0;
-    } else if (c < 0x800) {
-        dst[0] = (char)(0xC0 | (c >> 6));
-        dst[1] = (char)(0x80 | (c & 0x3F));
-        dst[2] = 0;
-    } else if (c < 0x10000) {
-        dst[0] = (char)(0xE0 | (c >> 12));
-        dst[1] = (char)(0x80 | ((c >> 6) & 0x3F));
-        dst[2] = (char)(0x80 | (c & 0x3F));
-        dst[3] = 0;
-    } else {
-        dst[0] = (char)(0xF0 | (c >> 18));
-        dst[1] = (char)(0x80 | ((c >> 12) & 0x3F));
-        dst[2] = (char)(0x80 | ((c >> 6) & 0x3F));
-        dst[3] = (char)(0x80 | (c & 0x3F));
-        dst[4] = 0;
-    }
-    return dst;
-}
-
 //--- C => C++ layer -----------------------------------------------------------
 
 #if defined(__cplusplus)
@@ -758,10 +732,6 @@ _SOKOL_PRIVATE void _sappimgui_pushstylecolor(ImGuiCol idx, ImVec4 c) {
 
 _SOKOL_PRIVATE void _sappimgui_popstylecolor(void) {
     _SAPPIMGUI_IMGUI_FUNC(PopStyleColor)();
-}
-
-_SOKOL_PRIVATE bool _sappimgui_igcheckbox(const char* label, bool* v) {
-    return _SAPPIMGUI_IMGUI_FUNC(Checkbox)(label, v);
 }
 
 //--- internal ui functions -----------------------------------------------------
@@ -916,9 +886,6 @@ SOKOL_API_IMPL void sappimgui_track_event(const sapp_event* ev) {
     SOKOL_ASSERT(ev);
     SOKOL_ASSERT(((int)ev->type >= 0) && ((int)ev->type < _SAPP_EVENTTYPE_NUM));
     _sappimgui.event_window.events[(int)ev->type] = *ev;
-    if ((ev->type == SAPP_EVENTTYPE_KEY_DOWN) || (ev->type == SAPP_EVENTTYPE_KEY_UP)) {
-        _sappimgui.event_window.last_keycode = ev->key_code;
-    }
 }
 
 SOKOL_API_IMPL void sappimgui_draw(void) {
@@ -1044,15 +1011,6 @@ SOKOL_API_IMPL void sappimgui_draw_publicstate_window_content(void) {
 
 SOKOL_API_IMPL void sappimgui_draw_event_window_content(void) {
     SOKOL_ASSERT(_SAPPIMGUI_INIT_TAG == _sappimgui.init_tag);
-    _sappimgui_igcheckbox("keycode => unicode", &_sappimgui.event_window.keycode_to_unicode);
-    if (_sappimgui.event_window.keycode_to_unicode) {
-        const sapp_keycode keycode = _sappimgui.event_window.last_keycode;
-        const uint32_t unicode = sapp_keycode_to_unicode(keycode);
-        char utf8_buf[5];
-        _sappimgui_igtext("SAPP_KEYCODE_%s => 0x%04X (char: %s)",
-            _sappimgui_keycode_string(keycode), unicode,
-            _sappimgui_codepoint_to_utf8(unicode, utf8_buf));
-    }
     const uint64_t cur_frame_count = sapp_frame_count();
     for (int i = 1; i < (int)_SAPP_EVENTTYPE_NUM; i++) {
         _sappimgui_draw_event((sapp_event_type)i, cur_frame_count);
