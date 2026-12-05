@@ -7396,10 +7396,11 @@ _SOKOL_PRIVATE void _sapp_macos_mouse_event(sapp_event_type type, sapp_mousebutt
     }
 }
 
-_SOKOL_PRIVATE void _sapp_macos_key_event(sapp_event_type type, sapp_keycode key, bool repeat, uint32_t mod) {
+_SOKOL_PRIVATE void _sapp_macos_key_event(sapp_event_type type, sapp_keycode key, uint32_t chr, bool repeat, uint32_t mod) {
     if (_sapp_events_enabled()) {
         _sapp_init_event(type);
         _sapp.event.key_code = key;
+        _sapp.event.char_code = chr;
         _sapp.event.key_repeat = repeat;
         _sapp.event.modifiers = mod;
         _sapp_call_event(&_sapp.event);
@@ -7653,6 +7654,30 @@ _SOKOL_PRIVATE void _sapp_macos_set_icon(const sapp_icon_desc* icon_desc, int nu
     [dock_tile display];
     _SAPP_OBJC_RELEASE(ns_image);
     CGImageRelease(cg_img);
+}
+
+// return unicode codepoint of a key event with shift applied
+// alt modifier or non-printable returns 0
+_SOKOL_PRIVATE uint32_t _sapp_macos_key_char(NSEvent* ev) {
+    const NSEventModifierFlags flags = ev.modifierFlags;
+    if (flags & NSEventModifierFlagOption) {
+        return 0;
+    }
+    NSString* chars = [ev charactersByApplyingModifiers:(flags & (NSEventModifierFlagShift | NSEventModifierFlagCapsLock))];
+    uint32_t chr = 0;
+    if (chars.length == 1) {
+        chr = [chars characterAtIndex:0];
+    } else if ((chars.length == 2) &&
+        CFStringIsSurrogateHighCharacter([chars characterAtIndex:0]) &&
+        CFStringIsSurrogateLowCharacter([chars characterAtIndex:1]))
+    {
+        chr = CFStringGetLongCharacterForSurrogatePair([chars characterAtIndex:0], [chars characterAtIndex:1]);
+    }
+    // filter ctrl chars, DEL and function key codes (arrows, F-keys, ...)
+    if ((chr < 0x20) || (chr == 0x7F) || ((chr >= 0xF700) && (chr <= 0xF8FF))) {
+        chr = 0;
+    }
+    return chr;
 }
 
 _SOKOL_PRIVATE void _sapp_macos_frame(void) {
@@ -8102,7 +8127,7 @@ static void _sapp_gl_make_current(void) {
         _sapp_gl_make_current();
         const uint32_t mods = _sapp_macos_mods(event);
         const sapp_keycode key_code = _sapp_translate_key(event.keyCode);
-        _sapp_macos_key_event(SAPP_EVENTTYPE_KEY_DOWN, key_code, event.isARepeat, mods);
+        _sapp_macos_key_event(SAPP_EVENTTYPE_KEY_DOWN, key_code, _sapp_macos_key_char(event), event.isARepeat, mods);
         const NSString* chars = event.characters;
         const NSUInteger len = chars.length;
         if (len > 0) {
@@ -8125,7 +8150,6 @@ static void _sapp_gl_make_current(void) {
         }
     }
 }
-
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
     // fixes Ctrl-Tab keydown not triggering a keyDown event
     //
@@ -8139,15 +8163,16 @@ static void _sapp_gl_make_current(void) {
             return NO;
     }
 }
-
 - (void)keyUp:(NSEvent*)event {
-    _sapp_gl_make_current();
-    _sapp_macos_key_event(SAPP_EVENTTYPE_KEY_UP,
-        _sapp_translate_key(event.keyCode),
-        event.isARepeat,
-        _sapp_macos_mods(event));
+    if (_sapp_events_enabled()) {
+        _sapp_gl_make_current();
+        _sapp_macos_key_event(SAPP_EVENTTYPE_KEY_UP,
+            _sapp_translate_key(event.keyCode),
+            _sapp_macos_key_char(event),
+            event.isARepeat,
+            _sapp_macos_mods(event));
+    }
 }
-
 - (void)flagsChanged:(NSEvent*)event {
     const uint32_t old_f = _sapp.macos.flags_changed_store;
     const uint32_t new_f = (uint32_t)event.modifierFlags;
@@ -8171,9 +8196,11 @@ static void _sapp_gl_make_current(void) {
         down = 0 != (new_f & NSEventModifierFlagCommand);
     }
     if (key_code != SAPP_KEYCODE_INVALID) {
+        _sapp_gl_make_current();
         _sapp_macos_key_event(down ? SAPP_EVENTTYPE_KEY_DOWN : SAPP_EVENTTYPE_KEY_UP,
             key_code,
-            false,
+            0,      // char_code
+            false,  // repeat
             _sapp_macos_mods(event));
     }
 }
@@ -9400,6 +9427,58 @@ _SOKOL_PRIVATE sapp_keycode _sapp_emsc_translate_key(const char* str) {
     return SAPP_KEYCODE_INVALID;
 }
 
+// returns the unicode code point of KeyboardEvent.key (with shift and caps-lock
+// applied by browser), 0 if alt is pressed or if the key string is not
+// exactly one printable character
+_SOKOL_PRIVATE uint32_t _sapp_emsc_key_char(const EmscriptenKeyboardEvent* ev) {
+    SOKOL_ASSERT(ev);
+    if (ev->altKey) {
+        return 0;
+    }
+    // NOTE: ev->key is a zero-terminated UTF-8 string in a fixed-size array
+    // of 32 bytes, get the string length, but don't look at more than 5 bytes
+    const uint8_t* s = (const uint8_t*)ev->key;
+    int len = 0;
+    while ((len < 5) && (s[len] != 0)) {
+        len += 1;
+    }
+    if (len == 0) {
+        return 0;
+    }
+    uint32_t chr = 0;
+    int num_bytes = 0;
+    if (s[0] < 0x80) {
+        chr = s[0];
+        num_bytes = 1;
+    } else if ((s[0] & 0xE0) == 0xC0) {
+        chr = (uint32_t)(s[0] & 0x1F);
+        num_bytes = 2;
+    } else if ((s[0] & 0xF0) == 0xE0) {
+        chr = (uint32_t)(s[0] & 0x0F);
+        num_bytes = 3;
+    } else if ((s[0] & 0xF8) == 0xF0) {
+        chr = (uint32_t)(s[0] & 0x07);
+        num_bytes = 4;
+    } else {
+        return 0;
+    }
+    // more than one code point, or a truncated sequence?
+    if (len != num_bytes) {
+        return 0;
+    }
+    for (int i = 1; i < num_bytes; i++) {
+        if ((s[i] & 0xC0) != 0x80) {
+            return 0;
+        }
+        chr = (chr << 6) | (uint32_t)(s[i] & 0x3F);
+    }
+    // filter ctrl chars and DEL
+    if ((chr < 0x20) || (chr == 0x7F)) {
+        return 0;
+    }
+    return chr;
+}
+
 // returns true if the key code is a 'character key', this is used to decide
 // if a key event needs to bubble up to create a char event
 _SOKOL_PRIVATE bool _sapp_emsc_is_char_key(sapp_keycode key_code) {
@@ -9446,6 +9525,7 @@ _SOKOL_PRIVATE EM_BOOL _sapp_emsc_key_cb(int emsc_type, const EmscriptenKeyboard
                     // regular alpha-numeric keys will all result in an SAPP_KEYCODE_INVALID)
                     _sapp.event.key_code = _sapp_emsc_translate_key(emsc_event->key);
                 }
+                _sapp.event.char_code = _sapp_emsc_key_char(emsc_event);
 
                 // Special hack for macOS: if the Super key is pressed, macOS doesn't
                 //  send keyUp events. As a workaround, to prevent keys from
