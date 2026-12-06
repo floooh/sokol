@@ -12,7 +12,7 @@
   for iOS and Android.
 
   Initially I wanted to add a new function `sapp_keycode_to_unicode()` similar
-  to the GLFW function `glfwKeyName()` which would have worked fine for native
+  to the GLFW function `glfwGetKeyName()` which would have worked fine for native
   platforms, but implementing this idea for the web turned into a massive pile
   of dung (while populating the event `.char_code` field is quite trivial).
 
