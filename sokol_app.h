@@ -7692,8 +7692,8 @@ _SOKOL_PRIVATE uint32_t _sapp_macos_key_char(NSEvent* ev) {
     {
         chr = CFStringGetLongCharacterForSurrogatePair([chars characterAtIndex:0], [chars characterAtIndex:1]);
     }
-    // filter ctrl chars, DEL and function key codes (arrows, F-keys, ...)
-    if ((chr < 0x20) || (chr == 0x7F) || ((chr >= 0xF700) && (chr <= 0xF8FF))) {
+    // filter ctrl chars, DEL lone surrogates and function key codes (arrows, F-keys, ...)
+    if ((chr < 0x20) || (chr == 0x7F) || ((chr >= 0xD800) && (chr <= 0xDFFF)) || ((chr >= 0xF700) && (chr <= 0xF8FF))) {
         chr = 0;
     }
     return chr;
@@ -9502,7 +9502,7 @@ _SOKOL_PRIVATE uint32_t _sapp_emsc_key_char(const EmscriptenKeyboardEvent* ev) {
 // returns true if the key code is a 'character key', this is used to decide
 // if a key event needs to bubble up to create a char event
 _SOKOL_PRIVATE bool _sapp_emsc_is_char_key(sapp_keycode key_code) {
-    return key_code < SAPP_KEYCODE_WORLD_1;
+    return key_code < SAPP_KEYCODE_ESCAPE;
 }
 
 _SOKOL_PRIVATE EM_BOOL _sapp_emsc_key_cb(int emsc_type, const EmscriptenKeyboardEvent* emsc_event, void* user_data) {

@@ -11,6 +11,14 @@
   NOTE: this is only implemented for the desktop platforms and web, e.g. not
   for iOS and Android.
 
+  The change comes with minor breaking key code mapping fixes:
+    - web: the `Quote` key now maps to `SAPP_KEYCODE_APOSTROPHE`
+      (was `SAPP_KEYCODE_GRAVE_ACCENT`)
+    - web/win32: the `IntlBackslash` key (the `<>` key next to left Shift
+      on ISO keyboards) now maps to `SAPP_KEYCODE_WORLD_1` (was
+      `SAPP_KEYCODE_INVALID` on web and `SAPP_KEYCODE_WORLD_2` on
+      win32).
+
   Initially I wanted to add a new function `sapp_keycode_to_unicode()` similar
   to the GLFW function `glfwGetKeyName()` which would have worked fine for native
   platforms, but implementing this idea for the web turned into a massive pile
