@@ -622,6 +622,32 @@ _SOKOL_PRIVATE const char* _sappimgui_androidtooltype_string(sapp_android_toolty
     }
 }
 
+// convert a unicode codepoint into a UTF-8 string, the dst
+// buffer must have room for at least 5 bytes
+_SOKOL_PRIVATE const char* _sappimgui_codepoint_to_utf8(uint32_t c, char* dst, size_t dst_size) {
+    SOKOL_ASSERT(dst_size >= 5); _SOKOL_UNUSED(dst_size);
+    if (c < 0x80) {
+        dst[0] = (char)c;
+        dst[1] = 0;
+    } else if (c < 0x800) {
+        dst[0] = (char)(0xC0 | (c >> 6));
+        dst[1] = (char)(0x80 | (c & 0x3F));
+        dst[2] = 0;
+    } else if (c < 0x10000) {
+        dst[0] = (char)(0xE0 | (c >> 12));
+        dst[1] = (char)(0x80 | ((c >> 6) & 0x3F));
+        dst[2] = (char)(0x80 | (c & 0x3F));
+        dst[3] = 0;
+    } else {
+        dst[0] = (char)(0xF0 | (c >> 18));
+        dst[1] = (char)(0x80 | ((c >> 12) & 0x3F));
+        dst[2] = (char)(0x80 | ((c >> 6) & 0x3F));
+        dst[3] = (char)(0x80 | (c & 0x3F));
+        dst[4] = 0;
+    }
+    return dst;
+}
+
 //--- C => C++ layer -----------------------------------------------------------
 
 #if defined(__cplusplus)
@@ -770,6 +796,8 @@ _SOKOL_PRIVATE void _sappimgui_draw_event(sapp_event_type ev_type, uint64_t cur_
     const char* ev_name = _sappimgui_eventtype_string(ev_type);
     char imgui_id[32];
     snprintf(imgui_id, sizeof(imgui_id), "###id_%d", (int)ev_type);
+    char char_utf8[5];
+    _sappimgui_codepoint_to_utf8(ev->char_code, char_utf8, sizeof(char_utf8));
     char title[128];
     if (ev->frame_count == 0) {
         snprintf(title, sizeof(title), "%s [none]%s", ev_name, imgui_id);
@@ -780,7 +808,7 @@ _SOKOL_PRIVATE void _sappimgui_draw_event(sapp_event_type ev_type, uint64_t cur_
             snprintf(title, sizeof(title), "%s %s%s", ev_name, _sappimgui_keycode_string(ev->key_code), imgui_id);
             break;
         case SAPP_EVENTTYPE_CHAR:
-            snprintf(title, sizeof(title), "%s 0x%05X%s", ev_name, ev->char_code, imgui_id);
+            snprintf(title, sizeof(title), "%s 0x%04X [%s]%s", ev_name, ev->char_code, char_utf8, imgui_id);
             break;
         case SAPP_EVENTTYPE_MOUSE_DOWN:
         case SAPP_EVENTTYPE_MOUSE_UP:
@@ -832,7 +860,7 @@ _SOKOL_PRIVATE void _sappimgui_draw_event(sapp_event_type ev_type, uint64_t cur_
         _sappimgui_igtext("frame: %d", ev->frame_count);
         _sappimgui_igtext("type: %s", ev_name);
         _sappimgui_igtext("key code: %s", _sappimgui_keycode_string(ev->key_code));
-        _sappimgui_igtext("char code: 0x%05X", ev->char_code);
+        _sappimgui_igtext("char code: 0x%04X [%s]", ev->char_code, char_utf8);
         _sappimgui_igtext("key repeat: %s", _sappimgui_bool_string(ev->key_repeat));
         _sappimgui_igtext("modifiers: "); _sappimgui_draw_modifiers(ev->modifiers);
         _sappimgui_igtext("mouse button: %s", _sappimgui_mousebutton_string(ev->mouse_button));
