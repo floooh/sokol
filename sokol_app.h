@@ -13842,10 +13842,11 @@ _SOKOL_PRIVATE void _sapp_x11_scroll_event(float x, float y, uint32_t mods) {
     }
 }
 
-_SOKOL_PRIVATE void _sapp_x11_key_event(sapp_event_type type, sapp_keycode key, bool repeat, uint32_t mods) {
+_SOKOL_PRIVATE void _sapp_x11_key_event(sapp_event_type type, sapp_keycode key, uint32_t char_code, bool repeat, uint32_t mods) {
     if (_sapp_events_enabled()) {
         _sapp_init_event(type);
         _sapp.event.key_code = key;
+        _sapp.event.char_code = char_code;
         _sapp.event.key_repeat = repeat;
         _sapp.event.modifiers = mods;
         _sapp_call_event(&_sapp.event);
@@ -13910,6 +13911,37 @@ _SOKOL_PRIVATE int32_t _sapp_x11_keysym_to_unicode(KeySym keysym) {
 
     // No matching Unicode value found
     return -1;
+}
+
+// returns the localized unicode codepoint of a key event with Shift, Caps Lock
+// and NumLock applied, returns 0 with Alt/AltGr modifier, or if the key doesn't
+// produce a printable character
+_SOKOL_PRIVATE uint32_t _sapp_x11_keyevent_to_unicode(const XKeyEvent* ev) {
+    // NOTE: Mod1Mask is Alt and Mod5Mask is AltGr in standard XKB setups
+    if (ev->state & (Mod1Mask | Mod5Mask)) {
+        return 0;
+    }
+
+    // NOTE: only use Shift, CapsLock, NumLock (Mod2Mask in standard XKB setups)
+    // and the keyboard layout group (bits 13 and 14), ignore Ctrl
+    const uint32_t mods = ev->state & (ShiftMask|LockMask|Mod2Mask|(1<<13)|(1<<14));
+    uint32_t mods_ret = 0;
+    KeySym keysym = NoSymbol;
+    if (!XkbLookupKeySym(_sapp.x11.display, (KeyCode)ev->keycode, mods, &mods_ret, &keysym)) {
+        return 0;
+    }
+
+    // NOTE: ignore keypad keys with NumLock off (XK_KP_Home..XK_KP_Delete),
+    // _sapp_x11_keysym_to_unicode would map some of them to digits
+    if ((keysym >= XK_KP_Home) && (keysym <= XK_KP_Delete)) {
+        return 0;
+    }
+    const int32_t chr = _sapp_x11_keysym_to_unicode(keysym);
+    // filter ctrl chars, DEL, surrogates and keysyms without unicode mapping (-1)
+    if ((chr < 0x20) || (chr == 0x7F) || ((chr >= 0xD800) && (chr <= 0xDFFF)) || (chr > 0x10FFFF)) {
+        return 0;
+    }
+    return (uint32_t)chr;
 }
 
 _SOKOL_PRIVATE bool _sapp_x11_keypress_repeat(int keycode) {
@@ -14048,7 +14080,8 @@ _SOKOL_PRIVATE void _sapp_x11_on_keypress(XEvent* event) {
     // X11 doesn't set modifier bit on key down, so emulate that
     mods |= _sapp_x11_key_modifier_bit(key);
     if (key != SAPP_KEYCODE_INVALID) {
-        _sapp_x11_key_event(SAPP_EVENTTYPE_KEY_DOWN, key, repeat, mods);
+        const uint32_t char_code = _sapp_x11_keyevent_to_unicode(&event->xkey);
+        _sapp_x11_key_event(SAPP_EVENTTYPE_KEY_DOWN, key, char_code, repeat, mods);
     }
     KeySym keysym;
     XLookupString(&event->xkey, NULL, 0, &keysym, NULL);
@@ -14066,7 +14099,8 @@ _SOKOL_PRIVATE void _sapp_x11_on_keyrelease(XEvent* event) {
         uint32_t mods = _sapp_x11_mods(event->xkey.state);
         // X11 doesn't clear modifier bit on key up, so emulate that
         mods &= ~_sapp_x11_key_modifier_bit(key);
-        _sapp_x11_key_event(SAPP_EVENTTYPE_KEY_UP, key, false, mods);
+        const uint32_t char_code = _sapp_x11_keyevent_to_unicode(&event->xkey);
+        _sapp_x11_key_event(SAPP_EVENTTYPE_KEY_UP, key, char_code, false, mods);
     }
 }
 
