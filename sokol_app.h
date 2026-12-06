@@ -3005,6 +3005,7 @@ typedef struct {
         size_t size;
         void* ptr;
     } raw_input_data;
+    BYTE key_state[256];    // used in _sapp_win32_key_char()
 } _sapp_win32_t;
 
 #if defined(SOKOL_GLCORE)
@@ -10304,11 +10305,43 @@ _SOKOL_PRIVATE void _sapp_win32_scroll_event(float x, float y) {
     }
 }
 
-_SOKOL_PRIVATE void _sapp_win32_key_event(sapp_event_type type, int vk, bool repeat) {
-    if (_sapp_events_enabled() && (vk < SAPP_MAX_KEYCODES)) {
+// returns localized unicode code point of key event with shift and caps lock
+// applied, return 0 on: Alt/AltGr modifier, result wouldn't be exactly one code point
+// or when windows version is <Win10
+_SOKOL_PRIVATE uint32_t _sapp_win32_key_to_unicode(UINT vk, int scan_code, uint32_t mods) {
+    if (!_sapp.win32.is_win10_or_greater || (mods & SAPP_MODIFIER_ALT)) {
+        return 0;
+    }
+    // fake keyboard state with only Shift and Caps Lock
+    _sapp.win32.key_state[VK_SHIFT] = (mods & SAPP_MODIFIER_SHIFT) ? 0x80 : 0x00;
+    _sapp.win32.key_state[VK_CAPITAL] = (GetKeyState(VK_CAPITAL) & 1) ? 0x01 : 0x00;
+
+    WCHAR chars[4] = {0};
+    // NOTE: flags 0x04 means "don't change keyboard state"
+    const int num_chars = ToUnicodeEx(vk, (UINT)scan_code, _sapp.win32.key_state, chars, 4, 0x4, GetKeyboardLayout(0));
+    uint32_t chr = 0;
+    if ((num_chars == 1) || (num_chars < 0)) {
+        // NOTE: num_chars < 0 means 'dead key', in that case chars[0] is the accent characters (e.g. '^')
+        chr = chars[0];
+    } else if ((num_chars == 2) &&
+        (chars[0] >= 0xD800) && (chars[0] <= 0xDBFF) &&
+        (chars[1] >= 0xDC00) && (chars[1] <= 0xDFFF))
+    {
+        chr = 0x10000 | (((uint32_t)chars[0] - 0xDB800) << 10) | ((uint32_t)chars[1] - 0xDC00);
+    }
+    // filter ctrl chars, DEL and unpaired surrogates
+    if ((chr < 0x20) || (chr == 0x7F) || ((chr >= 0xD800) && (chr <= 0xDFFF))) {
+        chr = 0;
+    }
+    return chr;
+}
+
+_SOKOL_PRIVATE void _sapp_win32_key_event(sapp_event_type type, UINT vk, int scan_code, bool repeat) {
+    if (_sapp_events_enabled() && (scan_code < SAPP_MAX_KEYCODES)) {
         _sapp_init_event(type);
         _sapp.event.modifiers = _sapp_win32_mods();
-        _sapp.event.key_code = _sapp.keycodes[vk];
+        _sapp.event.key_code = _sapp.keycodes[scan_code];
+        _sapp.event.char_code = _sapp_win32_key_to_unicode(vk, scan_code, _sapp.event.modifiers);
         _sapp.event.key_repeat = repeat;
         _sapp_call_event(&_sapp.event);
         /* check if a CLIPBOARD_PASTED event must be sent too */
@@ -10601,11 +10634,11 @@ _SOKOL_PRIVATE LRESULT CALLBACK _sapp_win32_wndproc(HWND hWnd, UINT uMsg, WPARAM
                 break;
             case WM_KEYDOWN:
             case WM_SYSKEYDOWN:
-                _sapp_win32_key_event(SAPP_EVENTTYPE_KEY_DOWN, (int)(HIWORD(lParam)&0x1FF), !!(lParam&0x40000000));
+                _sapp_win32_key_event(SAPP_EVENTTYPE_KEY_DOWN, (UINT)wParam, (int)(HIWORD(lParam)&0x1FF), !!(lParam&0x40000000));
                 break;
             case WM_KEYUP:
             case WM_SYSKEYUP:
-                _sapp_win32_key_event(SAPP_EVENTTYPE_KEY_UP, (int)(HIWORD(lParam)&0x1FF), false);
+                _sapp_win32_key_event(SAPP_EVENTTYPE_KEY_UP, (UINT)wParam, (int)(HIWORD(lParam)&0x1FF), false);
                 break;
             case WM_ENTERSIZEMOVE:
                 SetTimer(_sapp.win32.hwnd, 1, USER_TIMER_MINIMUM, NULL);
