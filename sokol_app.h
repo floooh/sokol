@@ -3005,7 +3005,7 @@ typedef struct {
         size_t size;
         void* ptr;
     } raw_input_data;
-    BYTE key_state[256];    // used in _sapp_win32_key_char()
+    BYTE key_state[256];    // used in _sapp_win32_key_to_unicode()
 } _sapp_win32_t;
 
 #if defined(SOKOL_GLCORE)
@@ -10327,7 +10327,7 @@ _SOKOL_PRIVATE uint32_t _sapp_win32_key_to_unicode(UINT vk, int scan_code, uint3
         (chars[0] >= 0xD800) && (chars[0] <= 0xDBFF) &&
         (chars[1] >= 0xDC00) && (chars[1] <= 0xDFFF))
     {
-        chr = 0x10000 | (((uint32_t)chars[0] - 0xDB800) << 10) | ((uint32_t)chars[1] - 0xDC00);
+        chr = 0x10000 + (((uint32_t)chars[0] - 0xD800) << 10) + ((uint32_t)chars[1] - 0xDC00);
     }
     // filter ctrl chars, DEL and unpaired surrogates
     if ((chr < 0x20) || (chr == 0x7F) || ((chr >= 0xD800) && (chr <= 0xDFFF))) {
