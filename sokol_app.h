@@ -1633,12 +1633,30 @@ enum {
     type what struct fields actually contain useful values, so you
     should first check the event type before reading other struct
     fields.
+
+    NOTES on key_code vs char_code:
+
+    - .key_code is the physical key position on a US keyboard layout
+      (e.g. on a German layout, the 'Z' key is SAPP_KEYCODE_Y), the
+      .key_code field is only populated in the SAPP_EVENTTYPE_KEY_UP/DOWN
+      events
+    - .char_code in SAPP_EVENTTYPE_KEY_UP/DOWN events is the UNICODE character
+      (as single code point) that key produces with the current
+      keyboard layout and with Shift/CapsLock applied.
+    - keys pressed with Alt/AltGr modifiers, or 'unprintable' characters
+      give a .char_code = 0
+    - for regular text input, use the SAPP_EVENTTYPE_CHAR event's
+      .char_code field
+    - there are minor platform differences for dead key behaviour
+      (e.g. Circumflex+Acute+Grave Accent), if possible don't rely on those
+      for multi-platform apps
+
 */
 typedef struct sapp_event {
     uint64_t frame_count;               // current frame counter, always valid, useful for checking if two events were issued in the same frame
     sapp_event_type type;               // the event type, always valid
     sapp_keycode key_code;              // the virtual key code, only valid in KEY_UP, KEY_DOWN
-    uint32_t char_code;                 // the UTF-32 character code, only valid in CHAR events
+    uint32_t char_code;                 // the UTF-32 character code, valid in CHAR, KEY_UP and KEY_DOWN events
     bool key_repeat;                    // true if this is a key-repeat event, valid in KEY_UP, KEY_DOWN and CHAR
     uint32_t modifiers;                 // current modifier keys, valid in all key-, char- and mouse-events
     sapp_mousebutton mouse_button;      // mouse button that was pressed or released, valid in MOUSE_DOWN, MOUSE_UP
