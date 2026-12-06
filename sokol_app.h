@@ -10321,7 +10321,7 @@ _SOKOL_PRIVATE uint32_t _sapp_win32_key_to_unicode(UINT vk, int scan_code, uint3
     const int num_chars = ToUnicodeEx(vk, (UINT)scan_code, _sapp.win32.key_state, chars, 4, 0x4, GetKeyboardLayout(0));
     uint32_t chr = 0;
     if ((num_chars == 1) || (num_chars < 0)) {
-        // NOTE: num_chars < 0 means 'dead key', in that case chars[0] is the accent characters (e.g. '^')
+        // NOTE: num_chars < 0 means 'dead key', in that case chars[0] is the accent character (e.g. '^')
         chr = chars[0];
     } else if ((num_chars == 2) &&
         (chars[0] >= 0xD800) && (chars[0] <= 0xDBFF) &&
