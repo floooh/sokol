@@ -1640,9 +1640,9 @@ enum {
       (e.g. on a German layout, the 'Z' key is SAPP_KEYCODE_Y), the
       .key_code field is only populated in the SAPP_EVENTTYPE_KEY_UP/DOWN
       events
-    - .char_code in SAPP_EVENTTYPE_KEY_UP/DOWN events is the UNICODE character
-      (as single code point) that key produces with the current
-      keyboard layout and with Shift/CapsLock applied.
+    - .char_code in SAPP_EVENTTYPE_KEY_UP/DOWN events is the localized
+      UNICODE code point with Shift/CapsLock applied (not implemented
+      for Android and iOS)
     - keys pressed with Alt/AltGr modifiers, or 'unprintable' characters
       give a .char_code = 0
     - for regular text input, use the SAPP_EVENTTYPE_CHAR event's
@@ -7692,7 +7692,7 @@ _SOKOL_PRIVATE uint32_t _sapp_macos_key_char(NSEvent* ev) {
     {
         chr = CFStringGetLongCharacterForSurrogatePair([chars characterAtIndex:0], [chars characterAtIndex:1]);
     }
-    // filter ctrl chars, DEL lone surrogates and function key codes (arrows, F-keys, ...)
+    // filter ctrl chars, DEL, lone surrogates and function key codes (arrows, F-keys, ...)
     if ((chr < 0x20) || (chr == 0x7F) || ((chr >= 0xD800) && (chr <= 0xDFFF)) || ((chr >= 0xF700) && (chr <= 0xF8FF))) {
         chr = 0;
     }
