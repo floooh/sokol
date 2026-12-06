@@ -1,5 +1,26 @@
 ## Updates
 
+### 06-Dec-2026
+
+- sokol_app.h: key up/down events (`SAPP_EVENTTYPE_KEY_UP` and `SAPP_EVENTTYPE_KEY_DOWN`)
+  now give the localized unicode code point of the key in `sapp_event.char_code`.
+  For instance on a German layout, a key up/down event key
+  `.key_code == SAPP_KEYCODE_Y` gives a `.char_code == 'z'` or
+  `.char_code = 'Z'` (when Shift/CapsLock is also active).
+
+  NOTE: this is only implemented for the desktop platforms and web, e.g. not
+  for iOS and Android.
+
+  Initially I wanted to add a new function `sapp_keycode_to_unicode()` similar
+  to the GLFW function `glfwKeyName()` which would have worked fine for native
+  platforms, but implementing this idea for the web turned into a massive pile
+  of dung (while populating the event `.char_code` field is quite trivial).
+
+  Issue: https://github.com/floooh/sokol/issues/1656
+  PR: https://github.com/floooh/sokol/pull/1671
+
+  Many thanks to @Seb-degraff for raising the issue!
+
 ### 03-Dec-2026
 
 - sokol_gfx.h gl: removed two hot-path framebuffer-completeness checks
