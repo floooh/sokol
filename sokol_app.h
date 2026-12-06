@@ -9842,7 +9842,7 @@ _SOKOL_PRIVATE void _sapp_win32_init_keytable(void) {
     _sapp.keycodes[0x01B] = SAPP_KEYCODE_RIGHT_BRACKET;
     _sapp.keycodes[0x027] = SAPP_KEYCODE_SEMICOLON;
     _sapp.keycodes[0x035] = SAPP_KEYCODE_SLASH;
-    _sapp.keycodes[0x056] = SAPP_KEYCODE_WORLD_2;
+    _sapp.keycodes[0x056] = SAPP_KEYCODE_WORLD_1;
     _sapp.keycodes[0x00E] = SAPP_KEYCODE_BACKSPACE;
     _sapp.keycodes[0x153] = SAPP_KEYCODE_DELETE;
     _sapp.keycodes[0x14F] = SAPP_KEYCODE_END;
@@ -12952,7 +12952,7 @@ _SOKOL_PRIVATE sapp_keycode _sapp_x11_translate_keysyms(const KeySym* keysyms, i
         case XK_comma:          return SAPP_KEYCODE_COMMA;
         case XK_period:         return SAPP_KEYCODE_PERIOD;
         case XK_slash:          return SAPP_KEYCODE_SLASH;
-        case XK_less:           return SAPP_KEYCODE_WORLD_1; // At least in some layouts...
+        case XK_less:           return SAPP_KEYCODE_WORLD_2;
         default:                break;
     }
 
