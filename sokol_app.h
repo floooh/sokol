@@ -12985,7 +12985,7 @@ _SOKOL_PRIVATE sapp_keycode _sapp_x11_translate_keysyms(const KeySym* keysyms, i
         case XK_comma:          return SAPP_KEYCODE_COMMA;
         case XK_period:         return SAPP_KEYCODE_PERIOD;
         case XK_slash:          return SAPP_KEYCODE_SLASH;
-        case XK_less:           return SAPP_KEYCODE_WORLD_2;
+        case XK_less:           return SAPP_KEYCODE_WORLD_1; // At least in some layouts...
         default:                break;
     }
 
