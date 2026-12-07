@@ -5784,6 +5784,8 @@ typedef struct sg_stats {
     _SG_LOGITEM_XMACRO(VALIDATE_BEGINPASS_COLORATTACHMENTVIEW_SIZES, "sg_begin_pass: all color attachments must have the same width and height") \
     _SG_LOGITEM_XMACRO(VALIDATE_BEGINPASS_COLORATTACHMENTVIEW_SAMPLECOUNT, "sg_begin_pass: when resolve attachments are provided, the color attachment sample count must be > 1") \
     _SG_LOGITEM_XMACRO(VALIDATE_BEGINPASS_COLORATTACHMENTVIEW_SAMPLECOUNTS_EQUAL, "sg_begin_pass: all color attachments must have the same sample count") \
+    _SG_LOGITEM_XMACRO(VALIDATE_BEGINPASS_COLORATTACHMENTVIEW_INT_CLEARVALUE_RANGE, "sg_begin_pass: clear value for integer color attachment out of range (or NaN/INF), 32-bit formats are limited to +/-(1<<24)") \
+    _SG_LOGITEM_XMACRO(VALIDATE_BEGINPASS_COLORATTACHMENTVIEW_INT_CLEARVALUE_FRACTION, "sg_begin_pass: clear value for integer color attachment must be a whole number") \
     _SG_LOGITEM_XMACRO(VALIDATE_BEGINPASS_RESOLVEATTACHMENTVIEW_NO_COLORATTACHMENTVIEW, "sg_begin_pass: a resolve attachment view must have an associated color attachment view at the same index") \
     _SG_LOGITEM_XMACRO(VALIDATE_BEGINPASS_RESOLVEATTACHMENTVIEW_ALIVE, "sg_begin_pass: resolve attachment view no longer alive") \
     _SG_LOGITEM_XMACRO(VALIDATE_BEGINPASS_RESOLVEATTACHMENTVIEW_VALID, "sg_begin_pass: resolve attachment view not in valid state (SG_RESOURCESTATE_VALID)") \
@@ -10082,6 +10084,47 @@ _SOKOL_PRIVATE bool _sg_is_sint_pixel_format(sg_pixel_format fmt) {
             return true;
         default:
             return false;
+    }
+}
+
+// value range for clear values of integer pixel formats, 32-bit formats are limited to +/- (1<<24)
+_SOKOL_PRIVATE void _sg_int_pixel_format_clear_range(sg_pixel_format fmt, float* out_min, float* out_max) {
+    SOKOL_ASSERT(out_min && out_max);
+    switch (fmt) {
+        case SG_PIXELFORMAT_R8UI:
+        case SG_PIXELFORMAT_RG8UI:
+        case SG_PIXELFORMAT_RGBA8UI:
+            *out_min = 0.0f; *out_max = 255.0f;
+            break;
+        case SG_PIXELFORMAT_R8SI:
+        case SG_PIXELFORMAT_RG8SI:
+        case SG_PIXELFORMAT_RGBA8SI:
+            *out_min = -128.0f; *out_max = 127.0f;
+            break;
+        case SG_PIXELFORMAT_R16UI:
+        case SG_PIXELFORMAT_RG16UI:
+        case SG_PIXELFORMAT_RGBA16UI:
+            *out_min = 0.0f; *out_max = 65535.0f;
+            break;
+        case SG_PIXELFORMAT_R16SI:
+        case SG_PIXELFORMAT_RG16SI:
+        case SG_PIXELFORMAT_RGBA16SI:
+            *out_min = -32768.0f; *out_max = 32767.0f;
+            break;
+        case SG_PIXELFORMAT_R32UI:
+        case SG_PIXELFORMAT_RG32UI:
+        case SG_PIXELFORMAT_RGBA32UI:
+            *out_min = 0.0f; *out_max = 16777216.0f;
+            break;
+        case SG_PIXELFORMAT_R32SI:
+        case SG_PIXELFORMAT_RG32SI:
+        case SG_PIXELFORMAT_RGBA32SI:
+            *out_min = -16777216.0f; *out_max = 16777216.0f;
+            break;
+        default:
+            SOKOL_UNREACHABLE;
+            *out_min = 0.0f; *out_max = 0.0f;
+            break;
     }
 }
 
@@ -27041,6 +27084,24 @@ _SOKOL_PRIVATE bool _sg_validate_begin_pass(const sg_pass* pass) {
                                     _SG_VALIDATE(color_width == _sg_image_view_dim(view).width, VALIDATE_BEGINPASS_COLORATTACHMENTVIEW_SIZES);
                                     _SG_VALIDATE(color_height == _sg_image_view_dim(view).height, VALIDATE_BEGINPASS_COLORATTACHMENTVIEW_SIZES);
                                     _SG_VALIDATE(color_sample_count == img->cmn.sample_count, VALIDATE_BEGINPASS_COLORATTACHMENTVIEW_SAMPLECOUNTS_EQUAL);
+                                }
+                                // integer color attachments: clear values must be whole numbers and in range
+                                const sg_pixel_format fmt = img->cmn.pixel_format;
+                                const bool is_int_fmt = _sg_is_uint_pixel_format(fmt) || _sg_is_sint_pixel_format(fmt);
+                                const sg_color_attachment_action* color_action = &pass->action.colors[att_index];
+                                if ((color_action->load_action == SG_LOADACTION_CLEAR) && is_int_fmt) {
+                                    float min_val, max_val;
+                                    _sg_int_pixel_format_clear_range(fmt, &min_val, &max_val);
+                                    const float* vals = &color_action->clear_value.r;
+                                    for (int i = 0; i < 4; i++) {
+                                        const float f = vals[i];
+                                        // NOTE: false for NaN
+                                        const bool in_range = (f >= min_val) && (f <= max_val);
+                                        _SG_VALIDATE(in_range, VALIDATE_BEGINPASS_COLORATTACHMENTVIEW_INT_CLEARVALUE_RANGE);
+                                        if (in_range) {
+                                            _SG_VALIDATE((float)(int32_t)f == f, VALIDATE_BEGINPASS_COLORATTACHMENTVIEW_INT_CLEARVALUE_FRACTION);
+                                        }
+                                    }
                                 }
                             }
                         }
