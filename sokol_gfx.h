@@ -24927,7 +24927,7 @@ _SOKOL_PRIVATE void _sg_vk_apply_scissor_rect(int x, int y, int w, int h, bool o
     vkCmdSetScissor(_sg.vk.frame.cmd_buf, 0, 1, &rect);
 }
 
-_SOKOL_PRIVATE void _sg_vk_init_color_attachment_info(VkRenderingAttachmentInfo* info, const sg_color_attachment_action* action, VkImageView color_view, VkImageView resolve_view) {
+_SOKOL_PRIVATE void _sg_vk_init_color_attachment_info(VkRenderingAttachmentInfo* info, const sg_color_attachment_action* action, sg_pixel_format fmt, VkImageView color_view, VkImageView resolve_view) {
     info->sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
     info->imageView = color_view;
     info->imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -24942,10 +24942,16 @@ _SOKOL_PRIVATE void _sg_vk_init_color_attachment_info(VkRenderingAttachmentInfo*
     }
     info->loadOp = _sg_vk_load_op(action->load_action);
     info->storeOp = _sg_vk_store_op(action->store_action);
-    info->clearValue.color.float32[0] = action->clear_value.r;
-    info->clearValue.color.float32[1] = action->clear_value.g;
-    info->clearValue.color.float32[2] = action->clear_value.b;
-    info->clearValue.color.float32[3] = action->clear_value.a;
+    if (_sg_is_uint_pixel_format(fmt)) {
+        _sg_color_to_uint4(&action->clear_value, info->clearValue.color.uint32);
+    } else if (_sg_is_sint_pixel_format(fmt)) {
+        _sg_color_to_sint4(&action->clear_value, info->clearValue.color.int32);
+    } else {
+        info->clearValue.color.float32[0] = action->clear_value.r;
+        info->clearValue.color.float32[1] = action->clear_value.g;
+        info->clearValue.color.float32[2] = action->clear_value.b;
+        info->clearValue.color.float32[3] = action->clear_value.a;
+    }
 }
 
 _SOKOL_PRIVATE void _sg_vk_init_depth_attachment_info(VkRenderingAttachmentInfo* info, const sg_depth_attachment_action* action, VkImageView ds_view) {
@@ -25007,7 +25013,11 @@ _SOKOL_PRIVATE void _sg_vk_begin_render_pass(VkCommandBuffer cmd_buf, const sg_p
         }
         VkImageView vk_color_view = (VkImageView)_sg.vk.swapchain.render_view;
         VkImageView vk_resolve_view = (VkImageView)_sg.vk.swapchain.resolve_view;
-        _sg_vk_init_color_attachment_info(&color_att_infos[0], &action->colors[0], vk_color_view, vk_resolve_view);
+        _sg_vk_init_color_attachment_info(&color_att_infos[0],
+            &action->colors[0],
+            pass->swapchain.color_format,
+            vk_color_view,
+            vk_resolve_view);
         render_info.colorAttachmentCount = 1;
         render_info.pColorAttachments = color_att_infos;
         if (_sg.vk.swapchain.depth_stencil_view) {
@@ -25031,7 +25041,12 @@ _SOKOL_PRIVATE void _sg_vk_begin_render_pass(VkCommandBuffer cmd_buf, const sg_p
             if (resolve_view) {
                 vk_resolve_view = resolve_view->vk.img_view;
             }
-            _sg_vk_init_color_attachment_info(&color_att_infos[i], &action->colors[i], vk_color_view, vk_resolve_view);
+            const _sg_image_t* color_img = _sg_image_ref_ptr(&color_view->cmn.img.ref);
+            _sg_vk_init_color_attachment_info(&color_att_infos[i],
+                &action->colors[i],
+                color_img->cmn.pixel_format,
+                vk_color_view,
+                vk_resolve_view);
         }
         if (atts->num_color_views > 0) {
             render_info.colorAttachmentCount = (uint32_t)atts->num_color_views;
