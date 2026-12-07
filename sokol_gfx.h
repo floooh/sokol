@@ -3424,7 +3424,7 @@ typedef enum sg_store_action {
         - 16-bit formats:   0..65535 (UI), -32768..32767 (SI)
         - 32-bit formats:   0..(1<<24) (UI), -(1<<24)..(1<<24) (SI)
 
-    The value range of 32-bit formats is limited to +/-(1<<24), because a
+    The value range of 32-bit formats is limited to -(1<<24)..(1<<24), because a
     float can represent all integer values only up to this limit. For
     instance you cannot clear a 32-bit integer attachment to 0xFFFFFFFF
     (this is a D3D API limitation).
