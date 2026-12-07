@@ -1,5 +1,27 @@
 ## Updates
 
+### 07-Dec-2026
+
+- sokol_gfx.h: fixed clearing render pass attachments with integer pixel formats
+  (`SG_PIXELFORMAT_*UI` and `SG_PIXELFORMAT_*SI`) in the GL and Vulkan backends.
+
+  The validation layer now checks the clear values for integer attachments
+  in `sg_begin_pass()`: the clear value components must be whole numbers
+  in the value range of the pixel format, and for 32-bit integer formats the
+  value range is limited to +/-(1<<24) (since this is the largest range where
+  a float can represent all integer values).
+
+  Also see the new documentation section in the `sg_pass_action` header comment.
+
+  Behaviour change: the default clear color is now black `{ 0.0f, 0.0f, 0.0f,
+  1.0f }`, this had to be changed because the default clear color isn't valid
+  for integer pixel formats.
+
+  Issue: https://github.com/floooh/sokol/issues/1670
+  PR: https://github.com/floooh/sokol/pull/1672
+
+  Many thanks to @Temtaime for raising the issue!
+
 ### 06-Dec-2026
 
 - sokol_app.h: key up/down events (`SAPP_EVENTTYPE_KEY_UP` and `SAPP_EVENTTYPE_KEY_DOWN`)
