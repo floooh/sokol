@@ -664,7 +664,7 @@
     A typical sg_pass_action object which clears the color attachment to black
     might look like this:
 
-        const sg_pass_action = {
+        const sg_pass_action pass_action = {
             .colors[0] = {
                 .load_action = SG_LOADACTION_CLEAR,
                 .clear_value = { 0.0f, 0.0f, 0.0f, 1.0f }
@@ -681,7 +681,7 @@
                 .store_action = SG_STOREACTION_STORE,
                 .clear_value = { 0.0f, 0.0f, 0.0f, 1.0f }
             },
-            .depth = = {
+            .depth = {
                 .load_action = SG_LOADACTION_CLEAR,
                 .store_action = SG_STOREACTION_DONTCARE,
                 .clear_value = 1.0f,
@@ -695,9 +695,6 @@
 
     With the sg_pass object and sg_pass_action struct in place everything
     is ready now for the actual render pass:
-
-    Using such this prepared sg_pass_action in a swapchain pass looks like
-    this:
 
         sg_begin_pass(&(sg_pass){
             .action = pass_action,
@@ -3414,6 +3411,23 @@ typedef enum sg_store_action {
     - for clear operations: the clear value (color, depth, or stencil values)
     - at the end of the pass: whether the rendering result should be
       stored back into the render attachment or discarded
+
+    Clear values for integer pixel formats (SG_PIXELFORMAT_*UI and *SI):
+
+    For color attachments with an unsigned or signed integer pixel format,
+    the float clear value is converted to an integer value (for instance
+    1.0f clears to 1, not to the bit pattern of 1.0f). The clear value
+    components must be whole numbers in the value range of the pixel format,
+    otherwise the validation layer reports an error:
+
+        - 8-bit formats:    0..255 (UI), -128..127 (SI)
+        - 16-bit formats:   0..65535 (UI), -32768..32767 (SI)
+        - 32-bit formats:   0..(1<<24) (UI), -(1<<24)..(1<<24) (SI)
+
+    The value range of 32-bit formats is limited to +/-(1<<24), because a
+    float can represent all integer values only up to this limit. For
+    instance you cannot clear a 32-bit integer attachment to 0xFFFFFFFF
+    (this is a D3D API limitation).
 */
 typedef struct sg_color_attachment_action {
     sg_load_action load_action;         // default: SG_LOADACTION_CLEAR
