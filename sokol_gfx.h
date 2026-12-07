@@ -3373,7 +3373,7 @@ typedef enum sg_color_mask {
     This is used in the sg_pass_action structure.
 
     The default load action for all pass attachments is SG_LOADACTION_CLEAR,
-    with the values rgba = { 0.5f, 0.5f, 0.5f, 1.0f }, depth=1.0f and stencil=0.
+    with the values rgba = { 0.0f, 0.0f, 0.0f, 1.0f }, depth=1.0f and stencil=0.
 
     If you want to override the default behaviour, it is important to not
     only set the clear color, but the 'action' field as well (as long as this
@@ -3418,7 +3418,7 @@ typedef enum sg_store_action {
 typedef struct sg_color_attachment_action {
     sg_load_action load_action;         // default: SG_LOADACTION_CLEAR
     sg_store_action store_action;       // default: SG_STOREACTION_STORE
-    sg_color clear_value;               // default: { 0.5f, 0.5f, 0.5f, 1.0f }
+    sg_color clear_value;               // default: { 0.0f, 0.0f, 0.0f, 1.0f }
 } sg_color_attachment_action;
 
 typedef struct sg_depth_attachment_action {
@@ -3619,7 +3619,7 @@ typedef struct sg_attachments {
         });
 
     You can also omit the .action object to get default pass action behaviour
-    (clear to color=grey, depth=1 and stencil=0).
+    (clear to color=black, depth=1 and stencil=0).
 
     For a compute pass, just set the sg_pass.compute boolean to true:
 
@@ -6721,13 +6721,13 @@ inline void sg_copy_image_to_image(const sg_copy_image_to_image_desc& desc) { re
 
 // default clear values
 #ifndef SG_DEFAULT_CLEAR_RED
-#define SG_DEFAULT_CLEAR_RED (0.5f)
+#define SG_DEFAULT_CLEAR_RED (0.0f)
 #endif
 #ifndef SG_DEFAULT_CLEAR_GREEN
-#define SG_DEFAULT_CLEAR_GREEN (0.5f)
+#define SG_DEFAULT_CLEAR_GREEN (0.0f)
 #endif
 #ifndef SG_DEFAULT_CLEAR_BLUE
-#define SG_DEFAULT_CLEAR_BLUE (0.5f)
+#define SG_DEFAULT_CLEAR_BLUE (0.0f)
 #endif
 #ifndef SG_DEFAULT_CLEAR_ALPHA
 #define SG_DEFAULT_CLEAR_ALPHA (1.0f)
@@ -10005,6 +10005,40 @@ _SOKOL_PRIVATE bool _sg_is_srgb_format(sg_pixel_format fmt) {
     switch (fmt) {
         case SG_PIXELFORMAT_SRGB8A8:
         case SG_PIXELFORMAT_SBGR8A8:
+            return true;
+        default:
+            return false;
+    }
+}
+
+_SOKOL_PRIVATE bool _sg_is_uint_pixel_format(sg_pixel_format fmt) {
+    switch (fmt) {
+        case SG_PIXELFORMAT_R8UI:
+        case SG_PIXELFORMAT_R16UI:
+        case SG_PIXELFORMAT_RG8UI:
+        case SG_PIXELFORMAT_R32UI:
+        case SG_PIXELFORMAT_RG16UI:
+        case SG_PIXELFORMAT_RGBA8UI:
+        case SG_PIXELFORMAT_RG32UI:
+        case SG_PIXELFORMAT_RGBA16UI:
+        case SG_PIXELFORMAT_RGBA32UI:
+            return true;
+        default:
+            return false;
+    }
+}
+
+_SOKOL_PRIVATE bool _sg_is_sint_pixel_format(sg_pixel_format fmt) {
+    switch (fmt) {
+        case SG_PIXELFORMAT_R8SI:
+        case SG_PIXELFORMAT_R16SI:
+        case SG_PIXELFORMAT_RG8SI:
+        case SG_PIXELFORMAT_R32SI:
+        case SG_PIXELFORMAT_RG16SI:
+        case SG_PIXELFORMAT_RGBA8SI:
+        case SG_PIXELFORMAT_RG32SI:
+        case SG_PIXELFORMAT_RGBA16SI:
+        case SG_PIXELFORMAT_RGBA32SI:
             return true;
         default:
             return false;
@@ -13302,7 +13336,36 @@ _SOKOL_PRIVATE void _sg_gl_begin_pass(const sg_pass* pass, const _sg_attachments
     }
     for (int i = 0; i < num_color_atts; i++) {
         if (action->colors[i].load_action == SG_LOADACTION_CLEAR) {
-            glClearBufferfv(GL_COLOR, i, &action->colors[i].clear_value.r);
+            if (is_swapchain_pass) {
+                glClearBufferfv(GL_COLOR, i, &action->colors[i].clear_value.r);
+            } else {
+                const _sg_image_t* img = _sg_image_ref_ptr(&atts->color_views[i]->cmn.img.ref);
+                const sg_pixel_format fmt = img->cmn.pixel_format;
+                const float f_val[4] = {
+                    action->colors[i].clear_value.r,
+                    action->colors[i].clear_value.g,
+                    action->colors[i].clear_value.b,
+                    action->colors[i].clear_value.a,
+                };
+                if (_sg_is_uint_pixel_format(fmt)) {
+                    const uint32_t uint_val[4] = {
+                        (uint32_t)f_val[0],
+                        (uint32_t)f_val[1],
+                        (uint32_t)f_val[2],
+                        (uint32_t)f_val[3]
+                    };
+                    glClearBufferuiv(GL_COLOR, i, uint_val);
+                } else if (_sg_is_sint_pixel_format(fmt)) {
+                    const int32_t sint_val[4] = {
+                        (int32_t)f_val[0],
+                        (int32_t)f_val[1],
+                        (int32_t)f_val[2],
+                        (int32_t)f_val[3] };
+                    glClearBufferiv(GL_COLOR, i, sint_val);
+                } else {
+                    glClearBufferfv(GL_COLOR, i, f_val);
+                }
+            }
         }
     }
     if (is_swapchain_pass || atts->ds_view) {
