@@ -10011,6 +10011,46 @@ _SOKOL_PRIVATE bool _sg_is_srgb_format(sg_pixel_format fmt) {
     }
 }
 
+// float to uint32_t and int32_t helpers, truncate towards zero, clamp to range, NaN => 0
+_SOKOL_PRIVATE uint32_t _sg_float_to_uint32(float f) {
+    if (f >= 4294967296.0f) {
+        return 0xFFFFFFFF;
+    } else if (f > 0.0f) {
+        return (uint32_t)f;
+    } else {
+        return 0;
+    }
+}
+
+_SOKOL_PRIVATE int32_t _sg_float_to_int32(float f) {
+    if (f >= 2147483648.0f) {
+        return 0x7FFFFFFF;
+    } else if (f > -2147483648.0f) {
+        return (int32_t)f;
+    } else if (f <= -2147483648.0f) {
+        return (-0x7FFFFFFF - 1);
+    } else {
+        // NaN
+        return 0;
+    }
+}
+
+_SOKOL_PRIVATE void _sg_color_to_uint4(const sg_color* c, uint32_t out[4]) {
+    SOKOL_ASSERT(c && out);
+    out[0] = _sg_float_to_uint32(c->r);
+    out[1] = _sg_float_to_uint32(c->g);
+    out[2] = _sg_float_to_uint32(c->b);
+    out[3] = _sg_float_to_uint32(c->a);
+}
+
+_SOKOL_PRIVATE void _sg_color_to_sint4(const sg_color* c, int32_t out[4]) {
+    SOKOL_ASSERT(c && out);
+    out[0] = _sg_float_to_int32(c->r);
+    out[1] = _sg_float_to_int32(c->g);
+    out[2] = _sg_float_to_int32(c->b);
+    out[3] = _sg_float_to_int32(c->a);
+}
+
 _SOKOL_PRIVATE bool _sg_is_uint_pixel_format(sg_pixel_format fmt) {
     switch (fmt) {
         case SG_PIXELFORMAT_R8UI:
@@ -13341,29 +13381,17 @@ _SOKOL_PRIVATE void _sg_gl_begin_pass(const sg_pass* pass, const _sg_attachments
             } else {
                 const _sg_image_t* img = _sg_image_ref_ptr(&atts->color_views[i]->cmn.img.ref);
                 const sg_pixel_format fmt = img->cmn.pixel_format;
-                const float f_val[4] = {
-                    action->colors[i].clear_value.r,
-                    action->colors[i].clear_value.g,
-                    action->colors[i].clear_value.b,
-                    action->colors[i].clear_value.a,
-                };
+                const sg_color* c = &action->colors[i].clear_value;
                 if (_sg_is_uint_pixel_format(fmt)) {
-                    const uint32_t uint_val[4] = {
-                        (uint32_t)f_val[0],
-                        (uint32_t)f_val[1],
-                        (uint32_t)f_val[2],
-                        (uint32_t)f_val[3]
-                    };
-                    glClearBufferuiv(GL_COLOR, i, uint_val);
+                    uint32_t val[4];
+                    _sg_color_to_uint4(c, val);
+                    glClearBufferuiv(GL_COLOR, i, val);
                 } else if (_sg_is_sint_pixel_format(fmt)) {
-                    const int32_t sint_val[4] = {
-                        (int32_t)f_val[0],
-                        (int32_t)f_val[1],
-                        (int32_t)f_val[2],
-                        (int32_t)f_val[3] };
-                    glClearBufferiv(GL_COLOR, i, sint_val);
+                    int32_t val[4];
+                    _sg_color_to_sint4(c, val);
+                    glClearBufferiv(GL_COLOR, i, val);
                 } else {
-                    glClearBufferfv(GL_COLOR, i, f_val);
+                    glClearBufferfv(GL_COLOR, i, &c->r);
                 }
             }
         }
