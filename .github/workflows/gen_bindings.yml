@@ -376,6 +376,9 @@ jobs:
       - uses: actions/checkout@main
         with:
           repository: floooh/sokol-c3
+      - name: install unzip
+        if: runner.os == 'Windows'
+        run: choco install unzip -y --no-progress
       - uses: ManuLinares/setup-c3@v1
       - uses: actions/download-artifact@main
         with:
