@@ -1,5 +1,23 @@
 ## Updates
 
+### 11-Dec-2026
+
+- sokol_gfx.h various bugfixes in the Metal backend:
+    - bugfix: `sg_write_buffer_transient()` and `sg_write_image_transient()`
+      could copy data into GPU resources that are still in use by the GPU
+      (this is actually an ancient bug going all the way back to the
+      beginnings of the Metal backend). Many thanks to @ricardobeat
+      for discovering and raising the (rather embarrasing) issue!
+    - related but less critical: a similar write hazard happened
+      on the internal per-frame uniform buffers when `sg_commit()`
+      was called on an 'empty' frame
+    - and another fix for a fairly esoteric issue: `sg_shutdown()`
+      might hang when it was called 'in the middle of a frame'
+      (e.g. before `sg_commit()` was called)
+
+  Issue: https://github.com/floooh/sokol/issues/1675
+  PR: https://github.com/floooh/sokol/pull/1676
+
 ### 07-Dec-2026
 
 - sokol_gfx.h: fixed clearing render pass attachments with integer pixel formats

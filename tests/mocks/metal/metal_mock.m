@@ -14,10 +14,14 @@
     - command buffers, command encoders and render pass descriptors are
       autoreleased into a pool owned by the mock, matching the real Metal
       behaviour. Call metal_mock_drain_pool() to free them
-    - completion handlers run synchronously in -commit, so the semaphore which
-      sokol_gfx.h waits on in sg_begin_pass() is signalled deterministically
+    - by default completion handlers run synchronously in -commit, so the
+      semaphore which sokol_gfx.h waits on is signalled deterministically
+    - with deferred completion the queue retains a committed command buffer
+      until it completes, same as real Metal
 */
 #import "metal_mock.h"
+// the mock calls the real function
+#undef dispatch_semaphore_wait
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,6 +69,11 @@ static struct {
     _mtlm_family_t families[_MTLM_MAX_FAMILIES];
     int num_families;
     int num_pending_handlers;
+    bool deferred_completion;
+    uint64_t commit_seq;
+    int num_hazards;
+    metal_mock_hazard_t hazards[METAL_MOCK_MAX_HAZARDS];
+    int num_deadlocks;
     int num_calls;
     bool call_log_overflow;
     metal_mock_call_t calls[METAL_MOCK_MAX_CALLS];
@@ -162,6 +171,9 @@ static NSError* _mtlm_error(void) {
 
 //== tracked base class ========================================================
 
+// release hazard check, defined after the command buffer class
+static void _mtlm_on_dealloc(id obj, metal_mock_obj_t kind);
+
 @interface _mtlm_obj : NSObject {
 @public
     metal_mock_obj_t mock_kind;
@@ -182,6 +194,7 @@ static NSError* _mtlm_error(void) {
     return self;
 }
 - (void)dealloc {
+    _mtlm_on_dealloc(self, mock_kind);
     _mtlm.num_live[mock_kind]--;
     _mtlm_unregister(self);
     [_label release];
@@ -581,24 +594,151 @@ static NSError* _mtlm_error(void) {
 }
 @end
 
-@interface _mtlm_render_encoder : _mtlm_obj <MTLRenderCommandEncoder>
+@class _mtlm_command_buffer;
+
+// encoders keep an unretained pointer to their command buffer,
+// sokol-gfx never uses an encoder after its command buffer is committed
+@interface _mtlm_render_encoder : _mtlm_obj <MTLRenderCommandEncoder> {
+@public
+    _mtlm_command_buffer* cmd_buf;
+}
 @end
 
-@interface _mtlm_compute_encoder : _mtlm_obj <MTLComputeCommandEncoder>
+@interface _mtlm_compute_encoder : _mtlm_obj <MTLComputeCommandEncoder> {
+@public
+    _mtlm_command_buffer* cmd_buf;
+}
 @end
 
-@interface _mtlm_blit_encoder : _mtlm_obj <MTLBlitCommandEncoder>
+@interface _mtlm_blit_encoder : _mtlm_obj <MTLBlitCommandEncoder> {
+@public
+    _mtlm_command_buffer* cmd_buf;
+}
 @end
 
 @interface _mtlm_command_buffer : _mtlm_obj <MTLCommandBuffer> {
 @public
     NSMutableArray* handlers;
+    bool unretained_refs;   // created via -commandBufferWithUnretainedReferences
+    bool committed;
+    bool completed;
+    bool queue_retained;    // deferred completion: the queue keeps it alive
+    uint64_t commit_seq;
+    // buffers and textures used by the encoders (not retained)
+    const void** refs;
+    int num_refs;
+    int cap_refs;
 }
 - (void)runCompletedHandlers;
 @end
 
 @interface _mtlm_command_queue : _mtlm_obj <MTLCommandQueue>
 @end
+
+//== GPU timeline and hazard tracking ==========================================
+
+static bool _mtlm_cmdbuf_inflight(const _mtlm_command_buffer* cb) {
+    return cb->committed && !cb->completed;
+}
+
+static bool _mtlm_cmdbuf_uses(const _mtlm_command_buffer* cb, const void* obj) {
+    for (int i = 0; i < cb->num_refs; i++) {
+        if (cb->refs[i] == obj) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void _mtlm_cmdbuf_add_ref_1(_mtlm_command_buffer* cb, const void* obj) {
+    if (_mtlm_cmdbuf_uses(cb, obj)) {
+        return;
+    }
+    if (cb->num_refs == cb->cap_refs) {
+        cb->cap_refs = (cb->cap_refs == 0) ? 16 : (cb->cap_refs * 2);
+        cb->refs = (const void**)realloc((void*)cb->refs, (size_t)cb->cap_refs * sizeof(void*));
+        _MTLM_ASSERT(cb->refs);
+    }
+    cb->refs[cb->num_refs++] = obj;
+}
+
+// record that 'cb' uses a buffer or texture, for a texture view also record its source
+static void _mtlm_cmdbuf_add_ref(_mtlm_command_buffer* cb, id obj) {
+    _MTLM_ASSERT(cb);
+    // the command buffer must still record commands
+    _MTLM_ASSERT(!cb->committed);
+    while (obj) {
+        _mtlm_cmdbuf_add_ref_1(cb, obj);
+        if (_mtlm_is_obj(obj, METAL_MOCK_OBJ_TEXTURE_VIEW)) {
+            obj = ((_mtlm_texture*)obj)->view_src;
+        } else {
+            obj = nil;
+        }
+    }
+}
+
+// the first in-flight command buffer which uses 'obj', or nil
+static _mtlm_command_buffer* _mtlm_inflight_user(const void* obj, bool only_unretained) {
+    for (int i = 0; i < _MTLM_MAX_OBJECTS; i++) {
+        if (_mtlm.objects[i].ptr && (METAL_MOCK_OBJ_COMMAND_BUFFER == _mtlm.objects[i].kind)) {
+            _mtlm_command_buffer* cb = (_mtlm_command_buffer*)_mtlm.objects[i].ptr;
+            if (only_unretained && !cb->unretained_refs) {
+                continue;
+            }
+            if (_mtlm_cmdbuf_inflight(cb) && _mtlm_cmdbuf_uses(cb, obj)) {
+                return cb;
+            }
+        }
+    }
+    return nil;
+}
+
+static void _mtlm_add_hazard(metal_mock_hazard_kind_t kind, metal_mock_func_t func, _mtlm_obj* obj, _mtlm_command_buffer* cb) {
+    if (_mtlm.num_hazards < METAL_MOCK_MAX_HAZARDS) {
+        metal_mock_hazard_t* h = &_mtlm.hazards[_mtlm.num_hazards];
+        memset(h, 0, sizeof(metal_mock_hazard_t));
+        h->kind = kind;
+        h->func = func;
+        h->obj = obj;
+        h->cmd_buffer = cb;
+        _mtlm_copy_str(h->label, obj.label);
+    }
+    _mtlm.num_hazards++;
+}
+
+// call before the CPU accesses the memory of 'obj'
+static void _mtlm_check_cpu_write(metal_mock_func_t func, _mtlm_obj* obj) {
+    _mtlm_command_buffer* cb = _mtlm_inflight_user(obj, false);
+    if (cb) {
+        _mtlm_add_hazard(METAL_MOCK_HAZARD_CPU_WRITE, func, obj, cb);
+    }
+}
+
+static void _mtlm_on_dealloc(id obj, metal_mock_obj_t kind) {
+    const bool is_resource = (METAL_MOCK_OBJ_BUFFER == kind)
+        || (METAL_MOCK_OBJ_TEXTURE == kind)
+        || (METAL_MOCK_OBJ_TEXTURE_VIEW == kind);
+    if (!is_resource) {
+        return;
+    }
+    // with unretained references the app must keep the object alive
+    _mtlm_command_buffer* cb = _mtlm_inflight_user(obj, true);
+    if (cb) {
+        _mtlm_add_hazard(METAL_MOCK_HAZARD_RELEASE, METAL_MOCK_FUNC_INVALID, obj, cb);
+    }
+    // forget the object, a later object may get the same address
+    for (int i = 0; i < _MTLM_MAX_OBJECTS; i++) {
+        if (_mtlm.objects[i].ptr && (METAL_MOCK_OBJ_COMMAND_BUFFER == _mtlm.objects[i].kind)) {
+            _mtlm_command_buffer* user = (_mtlm_command_buffer*)_mtlm.objects[i].ptr;
+            for (int ref = 0; ref < user->num_refs; ref++) {
+                if (user->refs[ref] == obj) {
+                    user->refs[ref] = user->refs[--user->num_refs];
+                    break;
+                }
+            }
+        }
+    }
+}
 
 @implementation _mtlm_buffer
 - (void)dealloc {
@@ -607,6 +747,7 @@ static NSError* _mtlm_error(void) {
 }
 - (void*)contents {
     _mtlm_log(METAL_MOCK_FUNC_contents, self);
+    _mtlm_check_cpu_write(METAL_MOCK_FUNC_contents, self);
     return data;
 }
 - (void)didModifyRange:(NSRange)range {
@@ -662,6 +803,7 @@ static NSError* _mtlm_error(void) {
     c->args[8].u = region.origin.z;
     c->args[9].u = region.size.depth;
     c->args[10].p = pixelBytes;
+    _mtlm_check_cpu_write(METAL_MOCK_FUNC_replaceRegion, self);
     info.num_replace_region++;
 }
 - (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)pixelFormat
@@ -856,6 +998,7 @@ static void _mtlm_check_indirect_buffer(id<MTLBuffer> buf, NSUInteger offset, NS
 
 - (void)setVertexBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
     metal_mock_call_t* c = _mtlm_log(METAL_MOCK_FUNC_setVertexBuffer, self);
+    _mtlm_cmdbuf_add_ref(cmd_buf, buffer);
     c->num_args = 3;
     c->args[0].p = buffer;
     c->args[1].u = offset;
@@ -876,6 +1019,7 @@ static void _mtlm_check_indirect_buffer(id<MTLBuffer> buf, NSUInteger offset, NS
 
 - (void)setVertexTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
     metal_mock_call_t* c = _mtlm_log(METAL_MOCK_FUNC_setVertexTexture, self);
+    _mtlm_cmdbuf_add_ref(cmd_buf, texture);
     c->num_args = 2;
     c->args[0].p = texture;
     c->args[1].u = index;
@@ -894,6 +1038,7 @@ static void _mtlm_check_indirect_buffer(id<MTLBuffer> buf, NSUInteger offset, NS
 
 - (void)setFragmentBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
     metal_mock_call_t* c = _mtlm_log(METAL_MOCK_FUNC_setFragmentBuffer, self);
+    _mtlm_cmdbuf_add_ref(cmd_buf, buffer);
     c->num_args = 3;
     c->args[0].p = buffer;
     c->args[1].u = offset;
@@ -914,6 +1059,7 @@ static void _mtlm_check_indirect_buffer(id<MTLBuffer> buf, NSUInteger offset, NS
 
 - (void)setFragmentTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
     metal_mock_call_t* c = _mtlm_log(METAL_MOCK_FUNC_setFragmentTexture, self);
+    _mtlm_cmdbuf_add_ref(cmd_buf, texture);
     c->num_args = 2;
     c->args[0].p = texture;
     c->args[1].u = index;
@@ -966,6 +1112,7 @@ static void _mtlm_check_indirect_buffer(id<MTLBuffer> buf, NSUInteger offset, NS
                 instanceCount:(NSUInteger)instanceCount
 {
     metal_mock_call_t* c = _mtlm_log(METAL_MOCK_FUNC_drawIndexedPrimitives, self);
+    _mtlm_cmdbuf_add_ref(cmd_buf, indexBuffer);
     c->num_args = 6;
     c->args[0].u = primitiveType;
     c->args[1].u = indexCount;
@@ -985,6 +1132,7 @@ static void _mtlm_check_indirect_buffer(id<MTLBuffer> buf, NSUInteger offset, NS
                  baseInstance:(NSUInteger)baseInstance
 {
     metal_mock_call_t* c = _mtlm_log(METAL_MOCK_FUNC_drawIndexedPrimitivesBaseVertex, self);
+    _mtlm_cmdbuf_add_ref(cmd_buf, indexBuffer);
     c->num_args = 8;
     c->args[0].u = primitiveType;
     c->args[1].u = indexCount;
@@ -1001,6 +1149,7 @@ static void _mtlm_check_indirect_buffer(id<MTLBuffer> buf, NSUInteger offset, NS
   indirectBufferOffset:(NSUInteger)indirectBufferOffset
 {
     metal_mock_call_t* c = _mtlm_log(METAL_MOCK_FUNC_drawPrimitivesIndirect, self);
+    _mtlm_cmdbuf_add_ref(cmd_buf, indirectBuffer);
     c->num_args = 3;
     c->args[0].u = primitiveType;
     c->args[1].p = indirectBuffer;
@@ -1017,6 +1166,8 @@ static void _mtlm_check_indirect_buffer(id<MTLBuffer> buf, NSUInteger offset, NS
          indirectBufferOffset:(NSUInteger)indirectBufferOffset
 {
     metal_mock_call_t* c = _mtlm_log(METAL_MOCK_FUNC_drawIndexedPrimitivesIndirect, self);
+    _mtlm_cmdbuf_add_ref(cmd_buf, indexBuffer);
+    _mtlm_cmdbuf_add_ref(cmd_buf, indirectBuffer);
     c->num_args = 6;
     c->args[0].u = primitiveType;
     c->args[1].u = indexType;
@@ -1064,6 +1215,7 @@ static void _mtlm_check_indirect_buffer(id<MTLBuffer> buf, NSUInteger offset, NS
 
 - (void)setBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index {
     metal_mock_call_t* c = _mtlm_log(METAL_MOCK_FUNC_setBuffer, self);
+    _mtlm_cmdbuf_add_ref(cmd_buf, buffer);
     c->num_args = 3;
     c->args[0].p = buffer;
     c->args[1].u = offset;
@@ -1084,6 +1236,7 @@ static void _mtlm_check_indirect_buffer(id<MTLBuffer> buf, NSUInteger offset, NS
 
 - (void)setTexture:(id<MTLTexture>)texture atIndex:(NSUInteger)index {
     metal_mock_call_t* c = _mtlm_log(METAL_MOCK_FUNC_setTexture, self);
+    _mtlm_cmdbuf_add_ref(cmd_buf, texture);
     c->num_args = 2;
     c->args[0].p = texture;
     c->args[1].u = index;
@@ -1119,6 +1272,7 @@ static void _mtlm_check_indirect_buffer(id<MTLBuffer> buf, NSUInteger offset, NS
                          threadsPerThreadgroup:(MTLSize)threadsPerThreadgroup
 {
     metal_mock_call_t* c = _mtlm_log(METAL_MOCK_FUNC_dispatchThreadgroupsIndirect, self);
+    _mtlm_cmdbuf_add_ref(cmd_buf, indirectBuffer);
     c->num_args = 5;
     c->args[0].p = indirectBuffer;
     c->args[1].u = indirectBufferOffset;
@@ -1164,6 +1318,8 @@ static void _mtlm_check_indirect_buffer(id<MTLBuffer> buf, NSUInteger offset, NS
                   size:(NSUInteger)size
 {
     metal_mock_call_t* c = _mtlm_log(METAL_MOCK_FUNC_copyFromBufferToBuffer, self);
+    _mtlm_cmdbuf_add_ref(cmd_buf, sourceBuffer);
+    _mtlm_cmdbuf_add_ref(cmd_buf, destinationBuffer);
     c->num_args = 5;
     c->args[0].p = sourceBuffer;
     c->args[1].u = sourceOffset;
@@ -1198,6 +1354,8 @@ static void _mtlm_check_indirect_buffer(id<MTLBuffer> buf, NSUInteger offset, NS
      destinationOrigin:(MTLOrigin)destinationOrigin
 {
     metal_mock_call_t* c = _mtlm_log(METAL_MOCK_FUNC_copyFromBufferToTexture, self);
+    _mtlm_cmdbuf_add_ref(cmd_buf, sourceBuffer);
+    _mtlm_cmdbuf_add_ref(cmd_buf, destinationTexture);
     c->num_args = 13;
     c->args[0].p = sourceBuffer;
     c->args[1].u = sourceOffset;
@@ -1234,6 +1392,8 @@ static void _mtlm_check_indirect_buffer(id<MTLBuffer> buf, NSUInteger offset, NS
       destinationOrigin:(MTLOrigin)destinationOrigin
 {
     metal_mock_call_t* c = _mtlm_log(METAL_MOCK_FUNC_copyFromTextureToTexture, self);
+    _mtlm_cmdbuf_add_ref(cmd_buf, sourceTexture);
+    _mtlm_cmdbuf_add_ref(cmd_buf, destinationTexture);
     c->num_args = 15;
     c->args[0].p = sourceTexture;
     c->args[1].u = sourceSlice;
@@ -1318,15 +1478,24 @@ static void _mtlm_snapshot_pass(MTLRenderPassDescriptor* desc) {
 - (void)dealloc {
     _mtlm.num_pending_handlers -= (int)[handlers count];
     [handlers release];
+    free((void*)refs);
     [super dealloc];
 }
 
 - (void)runCompletedHandlers {
+    completed = true;
+    num_refs = 0;
     NSArray* pending = [[handlers copy] autorelease];
     _mtlm.num_pending_handlers -= (int)[handlers count];
     [handlers removeAllObjects];
     for (MTLCommandBufferHandler handler in pending) {
         handler(self);
+    }
+    if (queue_retained) {
+        // the queue drops its reference, autorelease because the caller may
+        // still use the command buffer
+        queue_retained = false;
+        [self autorelease];
     }
 }
 
@@ -1336,9 +1505,19 @@ static void _mtlm_snapshot_pass(MTLRenderPassDescriptor* desc) {
 
 - (void)commit {
     _mtlm_log(METAL_MOCK_FUNC_commit, self);
-    // the mock runs completion handlers right away, so the semaphore which
-    // sokol_gfx.h waits on in sg_begin_pass() is signalled deterministically
-    [self runCompletedHandlers];
+    _MTLM_ASSERT(!committed);
+    committed = true;
+    commit_seq = ++_mtlm.commit_seq;
+    // NOTE: metal_mock_complete_pending() may have run the handlers already
+    if (_mtlm.deferred_completion && !completed) {
+        // in flight until it completes, the queue keeps it alive meanwhile
+        queue_retained = true;
+        [self retain];
+    } else {
+        // run completion handlers right away, so the semaphore which
+        // sokol_gfx.h waits on is signalled deterministically
+        [self runCompletedHandlers];
+    }
 }
 
 - (void)addCompletedHandler:(MTLCommandBufferHandler)block {
@@ -1364,7 +1543,17 @@ static void _mtlm_snapshot_pass(MTLRenderPassDescriptor* desc) {
         return nil;
     }
     memset(&_mtlm.render_encoder_state, 0, sizeof(_mtlm.render_encoder_state));
+    for (int i = 0; i < _MTLM_MAX_PASS_COLOR_ATTS; i++) {
+        MTLRenderPassColorAttachmentDescriptor* att = renderPassDescriptor.colorAttachments[(NSUInteger)i];
+        _mtlm_cmdbuf_add_ref(self, att.texture);
+        _mtlm_cmdbuf_add_ref(self, att.resolveTexture);
+    }
+    _mtlm_cmdbuf_add_ref(self, renderPassDescriptor.depthAttachment.texture);
+    _mtlm_cmdbuf_add_ref(self, renderPassDescriptor.depthAttachment.resolveTexture);
+    _mtlm_cmdbuf_add_ref(self, renderPassDescriptor.stencilAttachment.texture);
+    _mtlm_cmdbuf_add_ref(self, renderPassDescriptor.stencilAttachment.resolveTexture);
     _mtlm_render_encoder* enc = [[_mtlm_render_encoder alloc] initWithKind:METAL_MOCK_OBJ_RENDER_ENCODER];
+    enc->cmd_buf = self;
     return [enc autorelease];
 }
 
@@ -1375,6 +1564,7 @@ static void _mtlm_snapshot_pass(MTLRenderPassDescriptor* desc) {
     }
     memset(&_mtlm.compute_encoder_state, 0, sizeof(_mtlm.compute_encoder_state));
     _mtlm_compute_encoder* enc = [[_mtlm_compute_encoder alloc] initWithKind:METAL_MOCK_OBJ_COMPUTE_ENCODER];
+    enc->cmd_buf = self;
     return [enc autorelease];
 }
 
@@ -1385,6 +1575,7 @@ static void _mtlm_snapshot_pass(MTLRenderPassDescriptor* desc) {
     }
     memset(&_mtlm.blit_encoder_state, 0, sizeof(_mtlm.blit_encoder_state));
     _mtlm_blit_encoder* enc = [[_mtlm_blit_encoder alloc] initWithKind:METAL_MOCK_OBJ_BLIT_ENCODER];
+    enc->cmd_buf = self;
     return [enc autorelease];
 }
 @end
@@ -1406,6 +1597,7 @@ static void _mtlm_snapshot_pass(MTLRenderPassDescriptor* desc) {
         return nil;
     }
     _mtlm_command_buffer* cmd_buf = [[_mtlm_command_buffer alloc] initWithKind:METAL_MOCK_OBJ_COMMAND_BUFFER];
+    cmd_buf->unretained_refs = true;
     return [cmd_buf autorelease];
 }
 @end
@@ -1762,6 +1954,85 @@ void metal_mock_complete_pending(void) {
 
 int metal_mock_num_pending_handlers(void) {
     return _mtlm.num_pending_handlers;
+}
+
+void metal_mock_set_deferred_completion(bool deferred) {
+    _MTLM_ASSERT(_mtlm.valid);
+    _mtlm.deferred_completion = deferred;
+}
+
+bool metal_mock_complete_oldest(void) {
+    _MTLM_ASSERT(_mtlm.valid);
+    _mtlm_command_buffer* oldest = nil;
+    for (int i = 0; i < _MTLM_MAX_OBJECTS; i++) {
+        if (_mtlm.objects[i].ptr && (METAL_MOCK_OBJ_COMMAND_BUFFER == _mtlm.objects[i].kind)) {
+            _mtlm_command_buffer* cb = (_mtlm_command_buffer*)_mtlm.objects[i].ptr;
+            if (_mtlm_cmdbuf_inflight(cb) && ((nil == oldest) || (cb->commit_seq < oldest->commit_seq))) {
+                oldest = cb;
+            }
+        }
+    }
+    if (nil == oldest) {
+        return false;
+    }
+    [oldest runCompletedHandlers];
+    return true;
+}
+
+int metal_mock_num_inflight(void) {
+    int num = 0;
+    for (int i = 0; i < _MTLM_MAX_OBJECTS; i++) {
+        if (_mtlm.objects[i].ptr && (METAL_MOCK_OBJ_COMMAND_BUFFER == _mtlm.objects[i].kind)) {
+            if (_mtlm_cmdbuf_inflight((_mtlm_command_buffer*)_mtlm.objects[i].ptr)) {
+                num++;
+            }
+        }
+    }
+    return num;
+}
+
+intptr_t metal_mock_semaphore_wait(dispatch_semaphore_t sem, dispatch_time_t timeout) {
+    // while the wait would block, let the "GPU" finish the oldest command buffer,
+    // its completion handler signals the semaphore
+    while (0 != dispatch_semaphore_wait(sem, DISPATCH_TIME_NOW)) {
+        if (!_mtlm.valid || !metal_mock_complete_oldest()) {
+            if (DISPATCH_TIME_NOW != timeout) {
+                // no command buffer in flight, the real wait would never return,
+                // record this and return like a timeout
+                fprintf(stderr, "metal_mock: semaphore wait blocks forever\n");
+                _mtlm.num_deadlocks++;
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int metal_mock_num_deadlocks(void) {
+    return _mtlm.num_deadlocks;
+}
+
+int metal_mock_num_hazards(void) {
+    return _mtlm.num_hazards;
+}
+
+const metal_mock_hazard_t* metal_mock_hazard(int index) {
+    if ((index < 0) || (index >= _mtlm.num_hazards) || (index >= METAL_MOCK_MAX_HAZARDS)) {
+        return 0;
+    }
+    return &_mtlm.hazards[index];
+}
+
+void metal_mock_clear_hazards(void) {
+    _mtlm.num_hazards = 0;
+}
+
+const char* metal_mock_hazard_kind_name(metal_mock_hazard_kind_t kind) {
+    switch (kind) {
+        case METAL_MOCK_HAZARD_CPU_WRITE: return "CPU write while in flight";
+        case METAL_MOCK_HAZARD_RELEASE: return "release while in flight";
+        default: return "invalid";
+    }
 }
 
 int metal_mock_live_objects(metal_mock_obj_t kind) {
