@@ -19,9 +19,37 @@
       bindings and render state set on the current encoder
     - fault injection: forced creation failures with a custom NSError message
       and a configurable MTLGPUFamily support mask
+    - GPU timeline and hazard tracking: see below
 
     Object handles are `const void*` so the values returned by
     sg_mtl_query_*_info() can be passed in directly.
+
+    GPU timeline and hazard tracking:
+
+    By default -commit runs the completion handlers at once, so no command
+    buffer is ever in flight. After metal_mock_set_deferred_completion(true)
+    a committed command buffer stays in flight. It completes only when:
+
+    - sokol_gfx.h waits on its inflight-frame semaphore and the wait would
+      block (the oldest command buffer completes, like a GPU that finishes
+      as late as possible)
+    - the test calls metal_mock_complete_oldest() or metal_mock_complete_pending()
+
+    To make this work, this header routes dispatch_semaphore_wait() calls
+    in code compiled after it (sokol_gfx.h) through metal_mock_semaphore_wait().
+    If the wait would block and no command buffer is in flight, the real wait
+    would never return. The mock then counts a deadlock and returns like a
+    timeout (see metal_mock_num_deadlocks()).
+
+    Each command buffer records the buffers and textures that its encoders
+    use (bindings, index and indirect buffers, pass attachments, blit copy
+    sources and destinations). For a texture view, the source texture is
+    recorded too. The mock records a hazard when:
+
+    - the CPU accesses a buffer via -contents, or writes a texture via
+      -replaceRegion, while an in-flight command buffer uses the object
+    - a buffer or texture is freed while an in-flight command buffer
+      created with -commandBufferWithUnretainedReferences uses it
 
     Known limitations:
 
@@ -34,6 +62,8 @@
       when a new one of the same kind is created
     - blit buffer-to-buffer copies are executed immediately (memcpy between
       the mock buffers' contents), not when the command buffer completes
+    - hazard tracking is per object, not per byte range. Samplers, pipeline
+      states and depth-stencil states are not tracked
 
     Not thread-safe -- this is intended for the sokol-gfx unit-test loop,
     which runs on a single thread.
@@ -54,6 +84,7 @@
 #define METAL_MOCK_MAX_PIPELINE_BUFFERS (32)
 #define METAL_MOCK_MAX_BINDING_SLOTS (32)
 #define METAL_MOCK_MAX_STRING (128)
+#define METAL_MOCK_MAX_HAZARDS (32)
 
 // every mocked Metal method, as an x-macro list
 #define _MTLM_FUNCS \
@@ -352,6 +383,20 @@ typedef struct {
     char label[METAL_MOCK_MAX_STRING];
 } metal_mock_blit_encoder_state_t;
 
+typedef enum {
+    METAL_MOCK_HAZARD_CPU_WRITE = 0,    // -contents or -replaceRegion on an object in use
+    METAL_MOCK_HAZARD_RELEASE,          // an object in use was freed
+} metal_mock_hazard_kind_t;
+
+// one CPU/GPU hazard, see "GPU timeline and hazard tracking" above
+typedef struct {
+    metal_mock_hazard_kind_t kind;
+    metal_mock_func_t func;     // contents or replaceRegion, INVALID for release hazards
+    const void* obj;            // dangling for release hazards, only compare it
+    const void* cmd_buffer;     // the in-flight command buffer which uses 'obj'
+    char label[METAL_MOCK_MAX_STRING];  // label of 'obj' when the hazard happened
+} metal_mock_hazard_t;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -373,9 +418,27 @@ extern void metal_mock_release(const void* obj);
 // current refcount, to check that sokol-gfx balances its retains and releases
 extern int metal_mock_retain_count(const void* obj);
 
-// run the completion handlers of all committed command buffers
+// Run the completion handlers of all command buffers, also of uncommitted
+// ones (so that sg_shutdown() does not block on the inflight-frame semaphore).
 extern void metal_mock_complete_pending(void);
 extern int metal_mock_num_pending_handlers(void);
+
+// GPU timeline, see "GPU timeline and hazard tracking" above
+extern void metal_mock_set_deferred_completion(bool deferred);
+// complete the oldest in-flight command buffer, false if none is in flight
+extern bool metal_mock_complete_oldest(void);
+// number of committed command buffers which have not completed
+extern int metal_mock_num_inflight(void);
+// replaces dispatch_semaphore_wait() in sokol_gfx.h, see the macro below
+extern intptr_t metal_mock_semaphore_wait(dispatch_semaphore_t sem, dispatch_time_t timeout);
+// number of semaphore waits which would block forever
+extern int metal_mock_num_deadlocks(void);
+
+// hazards, only the first METAL_MOCK_MAX_HAZARDS are stored
+extern int metal_mock_num_hazards(void);
+extern const metal_mock_hazard_t* metal_mock_hazard(int index);   // 0 if out of range
+extern void metal_mock_clear_hazards(void);
+extern const char* metal_mock_hazard_kind_name(metal_mock_hazard_kind_t kind);
 
 // Drain and recreate the mock's autorelease pool. Command buffers, command
 // encoders and pass descriptors are autoreleased, so their live counts only
@@ -425,5 +488,9 @@ extern void metal_mock_set_supports_family(MTLGPUFamily family, bool supported);
 #ifdef __cplusplus
 } // extern "C"
 #endif
+
+// Route the inflight-frame semaphore wait in sokol_gfx.h through the mock.
+// metal_mock.m undefines this macro to call the real function.
+#define dispatch_semaphore_wait(sem, timeout) metal_mock_semaphore_wait(sem, timeout)
 
 #endif // METAL_MOCK_H_INCLUDED
