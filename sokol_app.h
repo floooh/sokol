@@ -2868,10 +2868,14 @@ typedef struct {
 @end
 @interface _sapp_macos_window_delegate : NSObject<NSWindowDelegate>
 @end
-#if defined(SOKOL_METAL) || defined(SOKOL_WGPU)
+#if defined(SOKOL_METAL)
     @interface _sapp_macos_view : NSView
     - (void)displayLinkFired:(id)sender;
     - (void)obscuredTimerFired:(NSTimer*)timer;
+    @end
+#elif defined(SOKOL_WGPU)
+    @interface _sapp_macos_view : NSView
+    - (void)displayLinkFired:(id)sender;
     @end
 #elif defined(SOKOL_GLCORE)
     @interface _sapp_macos_view : NSOpenGLView
@@ -7974,7 +7978,7 @@ _SOKOL_PRIVATE void _sapp_macos_frame(void) {
     _SOKOL_UNUSED(rect);
     _sapp_macos_frame();
 }
-#elif defined(SOKOL_METAL) || defined(SOKOL_WGPU)
+#elif defined(SOKOL_METAL)
 - (void)displayLinkFired:(id)sender {
     _SOKOL_UNUSED(sender);
     if (!_sapp_macos_mtl_is_obscured()) {
@@ -7987,7 +7991,13 @@ _SOKOL_PRIVATE void _sapp_macos_frame(void) {
         _sapp_macos_frame();
     }
 }
+#elif defined(SOKOL_WGPU)
+- (void)displayLinkFired:(id)sender {
+    _SOKOL_UNUSED(sender);
+    _sapp_macos_frame();
+}
 #endif
+
 - (BOOL)isOpaque {
     return _sapp.desc.composite_mode == SAPP_COMPOSITEMODE_OPAQUE;
 }
