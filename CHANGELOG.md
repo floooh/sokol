@@ -1,5 +1,19 @@
 ## Updates
 
+### 12-Dec-2026
+
+- sokol_app.h macos/ios: fixed a regression-crash on shutdown on older
+  macOS versions (e.g. macOS 15) when sokol_app.h is compiled without
+  ARC (the display link object required a manual retain to bump the
+  refcount).
+
+  Many thanks to @KTRosenberg for reporting the issue!
+
+  Issue: https://github.com/floooh/sokol/issues/1677
+
+  PR: https://github.com/floooh/sokol/pull/1678
+
+
 ### 11-Dec-2026
 
 - sokol_gfx.h various bugfixes in the Metal backend:

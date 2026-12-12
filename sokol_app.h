@@ -2631,8 +2631,10 @@ inline void sapp_run(const sapp_desc& desc) { return sapp_run(&desc); }
     #endif
     #if __has_feature(objc_arc)
         #define _SAPP_OBJC_RELEASE(obj) { obj = nil; }
+        #define _SAPP_OBJC_RETAIN(obj) (obj)
     #else
         #define _SAPP_OBJC_RELEASE(obj) { [obj release]; obj = nil; }
+        #define _SAPP_OBJC_RETAIN(obj) [obj retain]
     #endif
 #else
     #define _SAPP_CLEAR_ARC_STRUCT(type, item) { _sapp_clear(&item, sizeof(item)); }
@@ -6794,7 +6796,8 @@ _SOKOL_PRIVATE void _sapp_macos_mtl_start_display_link(void) {
     SOKOL_ASSERT(nil == _sapp.mtl.obscured_timer);
     SOKOL_ASSERT(nil != _sapp.macos.view);
     const NSInteger max_fps = [NSScreen.mainScreen maximumFramesPerSecond];
-    _sapp.mtl.display_link = [_sapp.macos.view displayLinkWithTarget:_sapp.macos.view selector:@selector(displayLinkFired:)];
+    // manual retain needed with ARC disabled, see: https://github.com/floooh/sokol/issues/1677
+    _sapp.mtl.display_link = _SAPP_OBJC_RETAIN([_sapp.macos.view displayLinkWithTarget:_sapp.macos.view selector:@selector(displayLinkFired:)]);
     const float preferred_fps = max_fps / _sapp.desc.swap_interval;
     const CAFrameRateRange frame_rate_range = { preferred_fps, preferred_fps, preferred_fps };
     _sapp.mtl.display_link.preferredFrameRateRange = frame_rate_range;
@@ -6813,19 +6816,19 @@ _SOKOL_PRIVATE bool _sapp_macos_mtl_is_obscured(void) {
 
 _SOKOL_PRIVATE void _sapp_macos_mtl_start_obscured_timer(void) {
     SOKOL_ASSERT(nil == _sapp.mtl.obscured_timer);
-    _sapp.mtl.obscured_timer = [NSTimer
+    _sapp.mtl.obscured_timer = _SAPP_OBJC_RETAIN([NSTimer
         timerWithTimeInterval: _SAPP_MACOS_MTL_OBSCURED_FRAME_DURATION_IN_SECONDS
         target: _sapp.macos.view
         selector: @selector(obscuredTimerFired:)
         userInfo: nil
-        repeats: YES];
+        repeats: YES]);
     [[NSRunLoop currentRunLoop] addTimer:_sapp.mtl.obscured_timer forMode:NSRunLoopCommonModes];
 }
 
 _SOKOL_PRIVATE void _sapp_macos_mtl_stop_obscured_timer(void) {
     if (nil != _sapp.mtl.obscured_timer) {
         [_sapp.mtl.obscured_timer invalidate];
-        _sapp.mtl.obscured_timer = nil;
+        _SAPP_OBJC_RELEASE(_sapp.mtl.obscured_timer);
     }
 }
 
@@ -6873,8 +6876,7 @@ _SOKOL_PRIVATE void _sapp_macos_mtl_discard_state(void) {
     _sapp_macos_mtl_stop_display_link();
     if (nil != _sapp.mtl.display_link) {
         [_sapp.mtl.display_link invalidate];
-        // NOTE: the run loop held the only strong reference to the display link
-        _sapp.mtl.display_link = nil;
+        _SAPP_OBJC_RELEASE(_sapp.mtl.display_link);
     }
     _sapp_macos_mtl_stop_obscured_timer();
     _sapp_mtl_swapchain_destroy();
@@ -6926,7 +6928,7 @@ _SOKOL_PRIVATE double _sapp_ios_mtl_timing_frame_duration(void) {
 _SOKOL_PRIVATE void _sapp_ios_mtl_start_display_link(void) {
     SOKOL_ASSERT(nil == _sapp.mtl.display_link);
     SOKOL_ASSERT(nil != _sapp.ios.view);
-    _sapp.mtl.display_link = [CADisplayLink displayLinkWithTarget:_sapp.ios.view selector:@selector(displayLinkFired:)];
+    _sapp.mtl.display_link = _SAPP_OBJC_RETAIN([CADisplayLink displayLinkWithTarget:_sapp.ios.view selector:@selector(displayLinkFired:)]);
     const NSInteger max_fps = _sapp.ios.window.windowScene.screen.maximumFramesPerSecond;
     const float preferred_fps = (float)max_fps / (float)_sapp.desc.swap_interval;
     const CAFrameRateRange frame_rate_range = { preferred_fps, preferred_fps, preferred_fps };
@@ -6937,8 +6939,7 @@ _SOKOL_PRIVATE void _sapp_ios_mtl_start_display_link(void) {
 _SOKOL_PRIVATE void _sapp_ios_mtl_stop_display_link(void) {
     if (nil != _sapp.mtl.display_link) {
         [_sapp.mtl.display_link invalidate];
-        // NOTE: the run loop holds the only strong reference to the display link
-        _sapp.mtl.display_link = nil;
+        _SAPP_OBJC_RELEASE(_sapp.mtl.display_link);
     }
 }
 
@@ -7019,7 +7020,7 @@ _SOKOL_PRIVATE void _sapp_macos_wgpu_init(void) {
     [_sapp.macos.view updateTrackingAreas];
     _sapp.macos.view.wantsLayer = YES;
     _sapp.macos.view.layer = _sapp.macos.wgpu.mtl_layer;
-    _sapp.macos.wgpu.display_link = [_sapp.macos.view displayLinkWithTarget:_sapp.macos.view selector:@selector(displayLinkFired:)];
+    _sapp.macos.wgpu.display_link = _SAPP_OBJC_RETAIN([_sapp.macos.view displayLinkWithTarget:_sapp.macos.view selector:@selector(displayLinkFired:)]);
     float preferred_fps = max_fps / _sapp.desc.swap_interval;
     CAFrameRateRange frame_rate_range = { preferred_fps, preferred_fps, preferred_fps };
     _sapp.macos.wgpu.display_link.preferredFrameRateRange = frame_rate_range;
@@ -7030,8 +7031,7 @@ _SOKOL_PRIVATE void _sapp_macos_wgpu_init(void) {
 _SOKOL_PRIVATE void _sapp_macos_wgpu_discard_state(void) {
     if (nil != _sapp.macos.wgpu.display_link) {
         [_sapp.macos.wgpu.display_link invalidate];
-        // NOTE: the run loop held the only strong reference to the display link
-        _sapp.macos.wgpu.display_link = nil;
+        _SAPP_OBJC_RELEASE(_sapp.macos.wgpu.display_link);
     }
     _SAPP_OBJC_RELEASE(_sapp.macos.wgpu.mtl_layer);
     _sapp_wgpu_discard();
@@ -7101,19 +7101,18 @@ _SOKOL_PRIVATE void _sapp_macos_gl_init(NSRect window_rect) {
         [_sapp.macos.view setWantsBestResolutionOpenGLSurface:NO];
     }
 
-    _sapp.macos.gl.timer = [NSTimer timerWithTimeInterval:0.001
+    _sapp.macos.gl.timer = _SAPP_OBJC_RETAIN([NSTimer timerWithTimeInterval:0.001
         target:_sapp.macos.view
         selector:@selector(timerFired:)
         userInfo:nil
-        repeats:YES];
+        repeats:YES]);
     [[NSRunLoop currentRunLoop] addTimer:_sapp.macos.gl.timer forMode:NSDefaultRunLoopMode];
 }
 
 _SOKOL_PRIVATE void _sapp_macos_gl_discard_state(void) {
     if (nil != _sapp.macos.gl.timer) {
         [_sapp.macos.gl.timer invalidate];
-        // NOTE: the run loop holds the only strong reference to the timer object
-        _sapp.macos.gl.timer = nil;
+        _SAPP_OBJC_RELEASE(_sapp.macos.gl.timer);
     }
 }
 
