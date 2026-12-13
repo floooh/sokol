@@ -2,6 +2,12 @@
 
 ### 13-Dec-2026
 
+- sokol_imgui.h macos/win: improve text input with Option/AltGr modifiers
+  on non-English keyboard layout (for instance typing `[]{}` with a
+  German keyboard layout into ImGui widgets is now possible.
+
+  PR: https://github.com/floooh/sokol/pull/1680
+
 - sokol_gfx.h: validation for redundant sg_apply_bindings() and
   sg_apply_uniform() calls has been relaxed:
   - `sg_apply_uniforms()` on a uniform slot that's not used by a shader
@@ -10,7 +16,7 @@
     expect any bindings is no longer a validation error (which also
     had a misleading validation message)
 
-PR: https://github.com/floooh/sokol/pull/1679
+  PR: https://github.com/floooh/sokol/pull/1679
 
 ### 12-Dec-2026
 
