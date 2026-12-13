@@ -3050,7 +3050,7 @@ _SOKOL_PRIVATE bool _simgui_is_ctrl(uint32_t modifiers) {
 }
 
 // check if char input event with modifiers is actually
-// valid text input (important on non-english layouts
+// valid text input (important on non-english layouts)
 //
 // macos: option key is used to compose character, Cmd and Ctrl
 //        block a character
