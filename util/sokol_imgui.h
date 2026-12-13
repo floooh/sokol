@@ -3049,6 +3049,26 @@ _SOKOL_PRIVATE bool _simgui_is_ctrl(uint32_t modifiers) {
     }
 }
 
+// check if char input event with modifiers is actually
+// valid text input (important on non-english layouts)
+//
+// macos: option key is used to compose character, Cmd and Ctrl
+//        block a character
+// other platforms: AltGr arrives as Alt+Ctrl, Ctrl or Alt
+//        alone are blocked
+_SOKOL_PRIVATE bool _simgui_is_text_input(uint32_t modifiers) {
+    const bool ctrl = 0 != (modifiers & SAPP_MODIFIER_CTRL);
+    const bool alt = 0 != (modifiers & SAPP_MODIFIER_ALT);
+    const bool super = 0 != (modifiers & SAPP_MODIFIER_SUPER);
+    if (super) {
+        return false;
+    }
+    if (_simgui.is_osx) {
+        return !ctrl;
+    }
+    return ctrl == alt; // no modifier, or Ctrl+Alt (== AltGr)
+}
+
 _SOKOL_PRIVATE ImGuiKey _simgui_map_keycode(sapp_keycode key) {
     switch (key) {
         case SAPP_KEYCODE_SPACE:        return ImGuiKey_Space;
@@ -3273,13 +3293,13 @@ SOKOL_API_IMPL bool simgui_handle_event(const sapp_event* ev) {
         case SAPP_EVENTTYPE_CHAR:
             /* on some platforms, special keys may be reported as
                characters, which may confuse some ImGui widgets,
-               drop those, also don't forward characters if some
+               drop those, also don't forward characters if specific
                modifiers have been pressed
             */
             _simgui_update_modifiers(io, ev->modifiers);
             if ((ev->char_code >= 32) &&
                 (ev->char_code != 127) &&
-                (0 == (ev->modifiers & (SAPP_MODIFIER_ALT|SAPP_MODIFIER_CTRL|SAPP_MODIFIER_SUPER))))
+                _simgui_is_text_input(ev->modifiers))
             {
                 simgui_add_input_character(ev->char_code);
             }
