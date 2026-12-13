@@ -5835,6 +5835,100 @@ UTEST(sokol_gfx, apply_pipeline_resets_write_transient_flag) {
     sg_shutdown();
 }
 
+// pipeline without vertex buffers or index buffer and a shader with only a
+// uniform block, so the pipeline doesn't require any bindings
+static sg_pipeline create_uniforms_only_pipeline(void) {
+    return sg_make_pipeline(&(sg_pipeline_desc){
+        .shader = sg_make_shader(&(sg_shader_desc){
+            .uniform_blocks[0] = {
+                .stage = SG_SHADERSTAGE_FRAGMENT,
+                .size = 16,
+            },
+        }),
+    });
+}
+
+// sg_apply_bindings() with bindings the pipeline doesn't use (here a vertex
+// buffer for a pipeline without vertex layout) is redundant, but must not be
+// reported as missing bindings or uniforms in sg_draw()
+UTEST(sokol_gfx, draw_unused_bindings_ok) {
+    setup(&(sg_desc){0});
+    sg_pipeline pip = create_uniforms_only_pipeline();
+    sg_buffer vbuf = create_buffer();
+    sg_begin_pass(WRITE_TRANSIENT_TEST_PASS);
+    sg_apply_pipeline(pip);
+    sg_apply_bindings(&(sg_bindings){ .vertex_buffers[0] = vbuf });
+    const float ub[4] = {0};
+    sg_apply_uniforms(0, &SG_RANGE(ub));
+    // sg_apply_bindings() and sg_apply_uniforms() must have passed validation,
+    // otherwise sg_draw() would be skipped without validating
+    T(num_log_called == 0);
+    sg_draw(0, 3, 1);
+    T(num_log_called == 0);
+    sg_end_pass();
+    sg_commit();
+    sg_shutdown();
+}
+
+// unused bindings must not hide a missing sg_apply_uniforms()
+UTEST(sokol_gfx, draw_unused_bindings_uniforms_missing) {
+    setup(&(sg_desc){0});
+    sg_pipeline pip = create_uniforms_only_pipeline();
+    sg_buffer vbuf = create_buffer();
+    sg_begin_pass(WRITE_TRANSIENT_TEST_PASS);
+    sg_apply_pipeline(pip);
+    sg_apply_bindings(&(sg_bindings){ .vertex_buffers[0] = vbuf });
+    T(num_log_called == 0);
+    sg_draw(0, 3, 1);
+    T(log_items[0] == SG_LOGITEM_VALIDATE_DRAW_REQUIRED_BINDINGS_OR_UNIFORMS_MISSING);
+    T(log_items[1] == SG_LOGITEM_VALIDATION_FAILED);
+    T(num_log_called == 2);
+    sg_end_pass();
+    sg_commit();
+    sg_shutdown();
+}
+
+// sg_apply_uniforms() for a slot the shader doesn't declare is a silent no-op:
+// no validation error (no size check either, since there's no declared size),
+// the slot isn't marked as applied, and sg_draw() isn't skipped
+UTEST(sokol_gfx, draw_unused_uniform_slot_ok) {
+    setup(&(sg_desc){0});
+    sg_pipeline pip = create_uniforms_only_pipeline();
+    sg_begin_pass(WRITE_TRANSIENT_TEST_PASS);
+    sg_apply_pipeline(pip);
+    const float ub0[4] = {0};
+    const float ub1[8] = {0};
+    sg_apply_uniforms(0, &SG_RANGE(ub0));
+    sg_apply_uniforms(1, &SG_RANGE(ub1));
+    T(num_log_called == 0);
+    T(_sg.skipdraw_flags == 0);
+    T(_sg.validate.applied_bindings_and_uniforms == (1 << 0));
+    sg_draw(0, 3, 1);
+    T(num_log_called == 0);
+    sg_end_pass();
+    sg_commit();
+    sg_shutdown();
+}
+
+// applying uniforms to an unused slot instead of the declared one must still
+// be reported as missing uniforms in sg_draw()
+UTEST(sokol_gfx, draw_wrong_uniform_slot_missing) {
+    setup(&(sg_desc){0});
+    sg_pipeline pip = create_uniforms_only_pipeline();
+    sg_begin_pass(WRITE_TRANSIENT_TEST_PASS);
+    sg_apply_pipeline(pip);
+    const float ub[4] = {0};
+    sg_apply_uniforms(1, &SG_RANGE(ub));
+    T(num_log_called == 0);
+    sg_draw(0, 3, 1);
+    T(log_items[0] == SG_LOGITEM_VALIDATE_DRAW_REQUIRED_BINDINGS_OR_UNIFORMS_MISSING);
+    T(log_items[1] == SG_LOGITEM_VALIDATION_FAILED);
+    T(num_log_called == 2);
+    sg_end_pass();
+    sg_commit();
+    sg_shutdown();
+}
+
 // missing sg_write_image_transient() must be reported at sg_draw() time,
 // not at sg_apply_bindings() time
 UTEST(sokol_gfx, draw_write_image_transient_missing) {
