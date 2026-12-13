@@ -3,8 +3,8 @@
 ### 13-Dec-2026
 
 - sokol_imgui.h macos/win: improve text input with Option/AltGr modifiers
-  on non-English keyboard layout (for instance typing `[]{}` with a
-  German keyboard layout into ImGui widgets is now possible.
+  on non-English keyboard layouts (for instance typing `[]{}` with a
+  German keyboard layout into ImGui widgets is now possible)
 
   PR: https://github.com/floooh/sokol/pull/1680
 
