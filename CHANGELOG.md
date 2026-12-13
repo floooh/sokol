@@ -1,5 +1,17 @@
 ## Updates
 
+### 13-Dec-2026
+
+- sokol_gfx.h: validation for redundant sg_apply_bindings() and
+  sg_apply_uniform() calls has been relaxed:
+  - `sg_apply_uniforms()` on a uniform slot that's not used by a shader
+    is now a silent no-op instead of a validation error
+  - likewise, calling `sg_apply_bindings()` on a shader that doesn't
+    expect any bindings is no longer a validation error (which also
+    had a misleading validation message)
+
+PR: https://github.com/floooh/sokol/pull/1679
+
 ### 12-Dec-2026
 
 - sokol_app.h macos/ios: fixed a regression-crash on shutdown on older
