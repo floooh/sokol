@@ -104,8 +104,7 @@ typedef struct sfdlg_range_t {
 /*
     sfdlg_error_t
 
-    NOTE: the numeric values are used in the Emscripten JS code. Only
-    append to the end!
+    Used in sfdlg_load_response_t and sfdlg_save_response_t
 */
 typedef enum sfdlg_error_t {
     SFDLG_ERROR_NONE = 0,
@@ -415,6 +414,7 @@ typedef struct {
     bool dialog_done;       // the backend has a dialog result
     bool io_pending;        // web: async load/save started
     bool io_done;           // web: async load/save finished
+    uint64_t file_size;     // web: file size from the open dialog
     uint32_t quick_slot;
     sfdlg_error_t error;
     sfdlg_range_t buffer;   // loaded data, or snapshot of data to save
@@ -571,6 +571,10 @@ _SOKOL_PRIVATE bool _sfdlg_dialog_open(void) {
     return _sfdlg.op.active && !_sfdlg.op.dialog_done && !_sfdlg.op.io_pending;
 }
 
+_SOKOL_PRIVATE bool _sfdlg_current_session(uint32_t session) {
+    return _sfdlg_valid() && !_sfdlg.in_shutdown && (session == _sfdlg_session);
+}
+
 _SOKOL_PRIVATE void _sfdlg_dialog_done(sfdlg_error_t error) {
     _sfdlg.op.error = error;
     _sfdlg.op.dialog_done = true;
@@ -616,7 +620,7 @@ _SOKOL_PRIVATE void _sfdlg_native_quick_store(uint32_t quick_slot) {
 #if defined(_SFDLG_MACOS)
 
 _SOKOL_PRIVATE void _sfdlg_macos_done(uint32_t session, NSModalResponse result) {
-    if (!_sfdlg_valid() || _sfdlg.in_shutdown || (session != _sfdlg_session) || !_sfdlg_dialog_open()) {
+    if (!_sfdlg_current_session(session) || !_sfdlg_dialog_open()) {
         return;
     }
     NSURL* url = _sfdlg.macos.panel.URL;
@@ -693,6 +697,298 @@ _SOKOL_PRIVATE void _sfdlg_macos_poll(void) {
     // nothing to do, completion handler is called from macos runloop
 }
 #endif
+
+// >>emscripten
+#if defined(_SFDLG_EMSCRIPTEN)
+
+#if defined(EM_JS_DEPS)
+EM_JS_DEPS(sfdlg, "$stringToUTF8,$lengthBytesUTF8,$UTF8ToString")
+#endif
+
+_SOKOL_PRIVATE bool _sfdlg_io_running(void) {
+    return _sfdlg.op.active && _sfdlg.op.io_pending && !_sfdlg.op.io_done;
+}
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// called from JS when the dialog has a result (filename was written into _sfdlg.op.path)
+EMSCRIPTEN_KEEPALIVE void _sfdlg_emsc_dialog_done(uint32_t session, int error, double file_size) {
+    if (!_sfdlg_current_session(session) || !_sfdlg_dialog_open()) {
+        return;
+    }
+    if (error == SFDLG_ERROR_NO_USER_ACTIVATION) {
+        _SFDLG_ERROR(WEB_NO_USER_ACTIVATION);
+    }
+    _sfdlg.op.file_size = (uint64_t)file_size;
+    _sfdlg_dialog_done((sfdlg_error_t)error);
+}
+
+// called from JS when the async load or save has finished
+EMSCRIPTEN_KEEPALIVE void _sfdlg_emsc_io_done(uint32_t session, int error) {
+    if (!_sfdlg_current_session(session) || !_sfdlg_io_running()) {
+        return;
+    }
+    _sfdlg.op.error = (sfdlg_error_t)error;
+    _sfdlg.op.io_done = true;
+}
+#ifdef __cplusplus
+} // extern "C"
+#endif
+
+EM_JS(void, sfdlg_js_setup, (uint32_t session, int err_cancelled, int err_no_activation, int err_path_too_long, int err_not_found, int err_read_failed, int err_write_failed), {
+    Module.sfdlg = {
+        session: session,
+        err: {
+            cancelled: err_cancelled,
+            no_activation: err_no_activation,
+            path_too_long: err_path_too_long,
+            not_found: err_not_found,
+            read_failed: err_read_failed,
+            write_failed: err_write_failed,
+        },
+        input: null,
+        file: null,
+        save_handle: null,
+        quick_handles: [],
+    };
+})
+
+// INTENDED: don't set Module.sfdlg to null, and don't clear the error mappings
+EM_JS(void, sfdlg_js_shutdown, (void), {
+    const state = Module.sfdlg;
+    state.session = 0;
+    if (state.input) {
+        state.input.onchange = null;
+        state.input.oncancel = null;
+        state.input.remove();
+        state.input = null;
+    }
+    state.file = null;
+    state.save_handle = null;
+    state.quick_handles = [];
+})
+
+EM_JS(void, sfdlg_js_open_dialog, (uint32_t session, char* path_buf, int path_buf_size), {
+    const err = Module.sfdlg.err;
+    if (navigator.userActivation && !navigator.userActivation.isActive) {
+        __sfdlg_emsc_dialog_done(session, err.no_activation, 0);
+        return;
+    }
+    Module.sfdlg.file = null;
+    let input = Module.sfdlg.input;
+    if (!input) {
+        input = document.createElement('input');
+        input.type = 'file';
+        input.style.display = 'none';
+        document.body.appendChild(input);
+        Module.sfdlg.input = input;
+    }
+    input.value = "";   // otherwise selecting the same file will give no change event
+    const buf = Number(path_buf);
+    input.onchange = () => {
+        if (Module.sfdlg.session !== session) {
+            return;
+        }
+        const file = (input.files && (input.files.length > 0)) ? input.files[0] : null;
+        if (!file) {
+            __sfdlg_emsc_dialog_done(session, err.cancelled, 0);
+        } else if ((lengthBytesUTF8(file.name) + 1) > path_buf_size) {
+            __sfdlg_emsc_dialog_done(session, err.path_too_long, 0);
+        } else {
+            Module.sfdlg.file = file;
+            stringToUTF8(file.name, buf, path_buf_size);
+            __sfdlg_emsc_dialog_done(session, 0, file.size);
+        }
+    };
+    input.oncancel = () => {
+        if (Module.sfdlg.session === session) {
+            __sfdlg_emsc_dialog_done(session, err.cancelled, 0);
+        }
+    };
+    input.click();
+})
+
+EM_JS(void, sfdlg_js_save_dialog, (uint32_t session, const char* name_cstr, char* path_buf, int path_buf_size), {
+    const err = Module.sfdlg.err;
+    const name = UTF8ToString(Number(name_cstr));
+    const buf = Number(path_buf);
+    Module.sfdlg.save_handle = null;    // a download has no handle
+    const finish = (error, fname) => {
+        if (Module.sfdlg.session !== session) {
+            return;
+        }
+        if (error === 0) {
+            if ((lengthBytesUTF8(fname) + 1) > path_buf_size) {
+                error = err.path_too_long;
+            } else {
+                stringToUTF8(fname, buf, path_buf_size);
+            }
+        }
+        __sfdlg_emsc_dialog_done(session, error, 0);
+    };
+    // use save picker if available (Chromium), otherwise start a download
+    const activated = !navigator.userActivation || navigator.userActivation.isActive;
+    if ((typeof window.showSaveFilePicker === 'function') && activated) {
+        window.showSaveFilePicker({ suggestedName: name }).then((handle) => {
+            if (Module.sfdlg.session === session) {
+                Module.sfdlg.save_handle = handle;
+                finish(0, handle.name);
+            }
+        }).catch((e) => {
+            if (e.name === 'AbortError') {
+                finish(err.cancelled, "");
+            } else {
+                if (e.name !== 'SecurityError') {
+                    console.warn('sokol_filedialog.h: showSaveFilePicker() failed with', e);
+                }
+                finish(0, name);
+            }
+        });
+    } else {
+        finish(0, name);
+    }
+})
+
+EM_JS(void, sfdlg_js_load, (uint32_t session, void* buf_ptr, double buf_size), {
+    const err = Module.sfdlg.err;
+    const file = Module.sfdlg.file;
+    Module.sfdlg.file = null;
+    if (!file) {
+        __sfdlg_emsc_io_done(session, err.not_found);
+        return;
+    }
+    file.arrayBuffer().then((data) => {
+        if (Module.sfdlg.session !== session) {
+            return; // sfdlg_shutdown has freed the buffer
+        }
+        if (data.byteLength !== buf_size) {
+            __sfdlg_emsc_io_done(session, err.read_failed);
+        } else {
+            HEAPU8.set(new Uint8Array(data), Number(buf_ptr));
+            __sfdlg_emsc_io_done(session, 0);
+        }
+    }).catch((e) => {
+        console.error('sokol_filedialog.h: reading', file.name, 'failed with', e);
+        if (Module.sfdlg.session === session) {
+            __sfdlg_emsc_io_done(session, err.read_failed);
+        }
+    });
+})
+
+EM_JS(void, sfdlg_js_save, (uint32_t session, const char* path_cstr, const void* data_ptr, double data_size), {
+    const err = Module.sfdlg.err;
+    const path = UTF8ToString(Number(path_cstr));
+    const ptr = Number(data_ptr);
+    const bytes = HEAPU8.slice(ptr, ptr + data_size);
+    const handle = Module.sfdlg.save_handle;
+    if (handle) {
+        // NOTE: Chromium writes into a temporary '.crswap' file. If the
+        // write fails, the stream must be aborted, otherwise the temp
+        // file stays until garbage collection
+        let stream = null;
+        handle.createWritable().then(async (s) => {
+            stream = s;
+            await s.write(bytes);
+            stream = null;
+            await s.close();
+        }).then(() => {
+            if (Module.sfdlg.session === session) {
+                __sfdlg_emsc_io_done(session, 0);
+            }
+        }).catch((e) => {
+            console.error('sokol_filedialog.h: writing', path, 'failed with', e);
+            if (stream) {
+                stream.abort().catch(() => {});
+            }
+            if (Module.sfdlg.session === session) {
+                __sfdlg_emsc_io_done(session, err.write_failed);
+            }
+        });
+    } else {
+        // download fallback
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = path;
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+        __sfdlg_emsc_io_done(session, 0);
+    }
+})
+
+EM_JS(int, sfdlg_js_quick_begin, (uint32_t slot, char* path_buf, int path_buf_size), {
+    const handle = Module.sfdlg.quick_handles[slot];
+    if (!handle || ((lengthBytesUTF8(handle.name) + 1) > path_buf_size)) {
+        return 0;
+    }
+    Module.sfdlg.save_handle = handle;
+    stringToUTF8(handle.name, Number(path_buf), path_buf_size);
+    return 1;
+})
+
+EM_JS(void, sfdlg_js_quick_store, (uint32_t slot, int is_save), {
+    Module.sfdlg.quick_handles[slot] = is_save ? Module.sfdlg.save_handle : null;
+})
+
+_SOKOL_PRIVATE void _sfdlg_emsc_setup(void) {
+    sfdlg_js_setup(_sfdlg_session,
+        SFDLG_ERROR_CANCELLED,
+        SFDLG_ERROR_NO_USER_ACTIVATION,
+        SFDLG_ERROR_PATH_TOO_LONG,
+        SFDLG_ERROR_FILE_NOT_FOUND,
+        SFDLG_ERROR_READ_FAILED,
+        SFDLG_ERROR_WRITE_FAILED);
+}
+
+_SOKOL_PRIVATE void _sfdlg_emsc_shutdown(void) {
+    sfdlg_js_shutdown();
+}
+
+_SOKOL_PRIVATE void _sfdlg_emsc_show(const _sfdlg_show_params_t* params) {
+    SOKOL_ASSERT(params);
+    if (params->save) {
+        const char* name = params->default_name ? params->default_name : "untitled";
+        sfdlg_js_save_dialog(_sfdlg_session, name, _sfdlg.op.path, SFDLG_MAX_PATH_LENGTH);
+    } else {
+        sfdlg_js_open_dialog(_sfdlg_session, _sfdlg.op.path, SFDLG_MAX_PATH_LENGTH);
+    }
+}
+
+_SOKOL_PRIVATE void _sfdlg_emsc_poll(void) {
+    // nothing to do, results come in via _sfdlg_emsc_[dialog|io]_done()
+}
+
+_SOKOL_PRIVATE void _sfdlg_emsc_load(void) {
+    SOKOL_ASSERT(!_sfdlg.op.buffer.ptr && (_sfdlg.op.buffer.size == 0));
+    _sfdlg.op.io_pending = true;
+    // size_t is 32 bits on wasm32, can't handle files >= 4 GB
+    if (_sfdlg.op.file_size >= (uint64_t)SIZE_MAX) {
+        _sfdlg_emsc_io_done(_sfdlg_session, SFDLG_ERROR_READ_FAILED);
+        return;
+    }
+    _sfdlg.op.buffer = _sfdlg_malloc_range_with_terminating_zero((size_t)_sfdlg.op.file_size);
+    sfdlg_js_load(_sfdlg_session, (void*)_sfdlg.op.buffer.ptr, (double)_sfdlg.op.buffer.size);
+}
+
+_SOKOL_PRIVATE void _sfdlg_emsc_save(void) {
+    SOKOL_ASSERT(_sfdlg.op.buffer.ptr && (_sfdlg.op.buffer.size > 0));
+    _sfdlg.op.io_pending = true;
+    sfdlg_js_save(_sfdlg_session, _sfdlg.op.path, _sfdlg.op.buffer.ptr, (double)_sfdlg.op.buffer.size);
+}
+
+_SOKOL_PRIVATE bool _sfdlg_emsc_quick_begin(uint32_t quick_slot) {
+    return 0 != sfdlg_js_quick_begin(quick_slot, _sfdlg.op.path, SFDLG_MAX_PATH_LENGTH);
+}
+
+_SOKOL_PRIVATE void _sfdlg_emsc_quick_store(uint32_t quick_slot) {
+    sfdlg_js_quick_store(quick_slot, _sfdlg.op.is_save ? 1 : 0);
+}
+#endif // emscripten
 
 #if defined(_SFDLG_POSIX)
 _SOKOL_PRIVATE sfdlg_error_t _sfdlg_posix_open_error(sfdlg_error_t other) {
@@ -902,8 +1198,7 @@ _SOKOL_PRIVATE bool _sfdlg_begin(bool is_save) {
 _SOKOL_PRIVATE void _sfdlg_start_save(void) {
     SOKOL_ASSERT(_sfdlg.op.buffer.ptr && (_sfdlg.op.buffer.size > 0));
     #if defined(_SFDLG_EMSCRIPTEN)
-        _sfdlg.op.io_pending = true;
-        _sfdlg_emsc_save(_sfdlg_session, _sfdlg.op.path, _sfdlg.op.buffer);
+        _sfdlg_emsc_save();
     #elif defined(_SFDLG_WINDOWS)
         _sfdlg_finish(_sfdlg_win32_save(_sfdlg.op.path, _sfdlg.op.buffer));
     #elif defined(_SFDLG_POSIX)
@@ -916,9 +1211,7 @@ _SOKOL_PRIVATE void _sfdlg_start_save(void) {
 _SOKOL_PRIVATE void _sfdlg_start_load(void) {
     SOKOL_ASSERT(!_sfdlg.op.buffer.ptr && (_sfdlg.op.buffer.size == 0));
     #if defined(_SFDLG_EMSCRIPTEN)
-        // FIXME FIXME FIXME
-        _sfdlg.op.io_pending = true;
-        _sfdlg_emsc_load(_sfdlg_session);
+        _sfdlg_emsc_load();
     #elif defined(_SFDLG_WINDOWS)
         _sfdlg_finish(_sfdlg_win32_load(_sfdlg.op.path, &_sfdlg.op.buffer));
     #elif defined(_SFDLG_POSIX)
