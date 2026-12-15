@@ -17,8 +17,8 @@
 
     SOKOL_ASSERT(c)             - your own assert macro (default: assert(c))
     SOKOL_UNREACHABLE()         - a guard macro for unreachable code (default: assert(false))
-    SOKOL_FETCH_API_DECL        - public function declaration prefix (default: extern)
-    SOKOL_API_DECL              - same as SOKOL_FETCH_API_DECL
+    SOKOL_FILEDIALOG_API_DECL   - public function declaration prefix (default: extern)
+    SOKOL_API_DECL              - same as SOKOL_FILEDIALOG_API_DECL
     SOKOL_API_IMPL              - public function implementation prefix (default: -)
 
 
@@ -80,7 +80,7 @@ extern "C" {
 typedef struct sfdlg_range_t {
     const void* ptr;
     size_t size;
-};
+} sfdlg_range_t;
 
 // NOTE: disabling these warnings for every includer isn't great, but the warnings are also quite pointless
 #if defined(_MSC_VER)
@@ -109,12 +109,25 @@ typedef enum sfdlg_error_t {
     SFDLG_ERROR_DIALOG_FAILED = 4,           // the dialog could not be shown (see log)
     SFDLG_ERROR_PATH_TOO_LONG = 5,           // see FDLG_MAX_PATH_LENGTH
     SFDLG_ERROR_FILE_NOT_FOUND = 6,          // load: the selected file doesn't exist
-    SFDLG_ERROR_BUFFER_TOO_SMALL = 7,        // load: buffer too small, file_size is valid
     SFDLG_ERROR_READ_FAILED = 8,             // load: no access, not a regular file (FIFO, device), read error
     SFDLG_ERROR_WRITE_FAILED = 9,            // save: can't create or write the file, not a regular file
-    SFDLG_ERROR_NO_BUFFER = 10,              // load: no buffer bound in the 'opened' callback
     _SFDLG_ERROR_FORCE_U32 = 0x7FFFFFFF
 } sfdlg_error_t;
+
+/*
+    sfdlg_load_response_t
+
+    FIXME FIXME FIXME
+*/
+typedef struct sfdlg_load_response_t {
+    bool success;               // the data is loaded (always set together with .finished)
+    bool failed;                // .error_code != FDLG_ERROR_NONE (always set together with .finished)
+    bool cancelled;             // dialog cancelled or fdlg_shutdown() (always set together with .failed)
+    sfdlg_error_t error_code;   // detailed error code when .failed is true
+    const char* path;           // UTF-8 path (web: file name), only valid inside the callback
+    sfdlg_range_t data;         // the loaded data, only valid until callback returns
+    void* user_data;            // optional user data
+} sfdlg_load_response_t;
 
 /*
     sdlg_load_desc_t
@@ -125,30 +138,24 @@ typedef struct sfdlg_load_desc_t {
     const char* title;          // optional
     const char* default_folder; // optional, absolute or relative to the current directory (ignored on the web)
     const void* parent_window;  // optional: NSWindow*, HWND or X11 Window (get with sapp_window_handle())
-    sfdlg_range_t buffer;       // optional, else bind a buffer in the 'opened' callback,
-                                // must stay valid until the 'finished' callback
     void (*callback)(const sfdlg_load_response_t* response);    // required
     void* user_data;            // optional
 } sfdlg_load_desc_t;
 
 /*
-    sfdlg_load_response_t
+    sfdlg_save_response_t
 
     FIXME FIXME FIXME
 */
-typedef struct sfdlg_load_response_t {
-    bool opened;                // file selected and .file_size is valid
-    bool loaded;                // the data is loaded (always set together with .finished)
-    bool finished;              // the last callback of this operation
-    bool failed;                // .error_code != FDLG_ERROR_NONE (always set together with .finished)
-    bool cancelled;             // dialog cancelled or fdlg_shutdown() (always set together with .failed)
+typedef struct sfdlg_save_response_t {
+    bool success;               // the data was successfully written
+    bool failed;                // .error_code != FDLG_ERROR_NONE (also when cancelled)
+    bool cancelled;             // dialog cancelled or sfdlg_shutdown() (always set together with .failed)
     sfdlg_error_t error_code;   // detailed error code when .failed is true
     const char* path;           // UTF-8 path (web: file name), only valid inside the callback
-    uint64_t file_size;         // valid from 'opened' on, also for FDLG_ERROR_BUFFER_TOO_SMALL
-    sfdlg_range_t data;         // the loaded data (data.ptr == buffer.ptr)
-    sfdlg_range_t buffer;       // the buffer from the desc or fdlg_bind_buffer()
+    size_t size;                // number of bytes written
     void* user_data;            // optional user data
-} sfdlg_load_response_t;
+} sfdlg_save_response_t;
 
 /*
     sfdlg_save_desc_t
@@ -160,26 +167,10 @@ typedef struct sfdlg_save_desc_t {
     const char* default_folder; // optional, absolute or relative to the current directory (ignored on the web), see FOLDERS
     const char* default_name;   // optional (web: the suggested or download name, default 'untitled')
     const void* parent_window;  // optional: NSWindow*, HWND or X11 Window (get with sapp_window_handle())
-    bool last_file;             // quick-save: no dialog if there is a last loaded/saved file
-    sfdlg_range_t data;          // must stay valid until the callback is called
-    void (*callback)(const sfdlg_save_response_t* response);    // required
+    sfdlg_range_t data;         // data to save, will be copied in sfdlg_save call
+    void (*callback)(const sfdlg_save_response_t* response);    // optional
     void* user_data;            // optional user data
 } sfdlg_save_desc_t;
-
-/*
-    sfdlg_save_response_t
-
-    FIXME FIXME FIXME
-*/
-typedef struct sfdlg_save_response_t {
-    bool saved;                 // the data was successfully written
-    bool failed;                // .error_code != FDLG_ERROR_NONE (also when cancelled)
-    bool cancelled;             // dialog cancelled or sfdlg_shutdown() (always set together with .failed)
-    sfdlg_error_t error_code;    // detailed error code when .failed is true
-    const char* path;           // UTF-8 path (web: file name), only valid inside the callback
-    size_t size;                // number of bytes written
-    void* user_data;            // optional user data
-} sfdlg_save_response_t;
 
 /*
     sfdlg_log_item_t
@@ -189,11 +180,10 @@ typedef struct sfdlg_save_response_t {
 
     Used as parameter in the logging callback
 */
-#define SFDLG_LOG_ITEMS \
+#define _SFDLG_LOG_ITEMS \
     _SFDLG_LOGITEM_XMACRO(OK, "Ok") \
+    _SFDLG_LOGITEM_XMACRO(MALLOC_FAILED, "memory allocation failed") \
     _SFDLG_LOGITEM_XMACRO(BUSY, "sfdlg_load()/sfdlg_save(): another operation is in progress") \
-    _SFDLG_LOGITEM_XMACRO(CALLED_IN_CALLBACK, "only sfdlg_isvalid(), sfdlg_busy() and sfdlg_bind_buffer() may be called inside a callback") \
-    _SFDLG_LOGITEM_XMACRO(BIND_BUFFER_NOT_IN_OPENED_CALLBACK, "sfdlg_bind_buffer() must be called inside the 'opened' load callback") \
     _SFDLG_LOGITEM_XMACRO(PATH_TOO_LONG, "path is too long (see SFDLG_MAX_PATH_LENGTH)") \
     _SFDLG_LOGITEM_XMACRO(NOT_SUPPORTED, "file dialogs are not supported on this platform") \
     _SFDLG_LOGITEM_XMACRO(WEB_NO_USER_ACTIVATION, "sfdlg_load() must be called from (or shortly after) an input event on the web") \
@@ -221,11 +211,22 @@ typedef struct sfdlg_logger_t {
         uint32_t log_level,             // 0=panic, 1=error, 2=warning, 3=info
         uint32_t log_item_id,           // SFDLG_LOGITEM_*
         const char* message_or_null,    // a message string, may be nullptr in release mode
-        uint32_t line_nr,               // line number in sokol_fetch.h
+        uint32_t line_nr,               // line number in sokol_filedialog.h
         const char* filename_or_null,   // source filename, may be nullptr in release mode
         void* user_data);
     void* user_data;
 } sfdlg_logger_t;
+
+/*
+    sfdlg_allocator_t
+
+    Optional user-provided memory allocator.
+*/
+typedef struct sfdlg_allocator_t {
+    void* (*alloc_fn)(size_t size, void* user_data);
+    void (*free_fn)(void* ptr, void* user_data);
+    void* user_data;
+} sfdlg_allocator_t;
 
 /*
     sfdlg_desc_t
@@ -233,6 +234,7 @@ typedef struct sfdlg_logger_t {
     FIXME FIXME FIXME
 */
 typedef struct sfdlg_desc_t {
+    sfdlg_allocator_t allocator;
     sfdlg_logger_t logger;
 } sfdlg_desc_t;
 
@@ -245,13 +247,11 @@ SOKOL_FILEDIALOG_API_DECL bool sfdlg_isvalid(void);
 // must be called frequently (for instance once per frame, callbacks will be called from here)
 SOKOL_FILEDIALOG_API_DECL void sfdlg_dowork(void);
 // open file dialog in load mode, and load file, returns false if an operation is in progress
-SOKOL_FILEDIALOG_API_DECL bool sfdlg_load(const sfdlg_load_desc_t* desc);
+SOKOL_FILEDIALOG_API_DECL void sfdlg_load(const sfdlg_load_desc_t* desc);
 // open file dialog in save mode, and save to file, returns false if an operation is in progress
-SOKOL_FILEDIALOG_API_DECL bool sfdlg_save(const sfdlg_save_desc_t* desc);
+SOKOL_FILEDIALOG_API_DECL void sfdlg_save(const sfdlg_save_desc_t* desc);
 // return true while an operation is in progress
 SOKOL_FILEDIALOG_API_DECL bool sfdlg_busy(void);
-// call inside 'opened' load callback to bind buffer to load into
-SOKOL_FILEDIALOG_API_DECL void sfdlg_bind_buffer(fdlg_range_t buffer);
 
 #ifdef __cplusplus
 } // extern "C"
@@ -270,6 +270,8 @@ inline bool sfdlg_save(const sfdlg_save_desc_t& desc) { return sfdlg_save(&desc)
 #define SOKOL_FILEDIALOG_INCLUDED (1)
 
 #define _SFDLG_MAX_PATH_LENGTH (4096)
+#define _SFDLG_MAX_TITLE_LENGTH (256)
+#define _SFDLG_INIT_TAG ('SFDG')
 
 #ifndef SOKOL_API_IMPL
     #define SOKOL_API_IMPL
@@ -296,5 +298,650 @@ inline bool sfdlg_save(const sfdlg_save_desc_t& desc) { return sfdlg_save(&desc)
     #define _SOKOL_UNUSED(x) (void)(x)
 #endif
 
+#if defined(__EMSCRIPTEN__)
+    #define _SFDLG_EMSCRIPTEN (1)
+#elif defined(_WIN32)
+    #define _SFDLG_WINDOWS (1)
+#elif defined(__APPLE__)
+    #include <TargetConditionals.h>
+    #if defined(TARGET_OS_OSX) && TARGET_OS_OSX
+        #define _SFDLG_MACOS (1)
+        #define _SFDLG_POSIX (1)
+    #else
+        #define _SFDLG_DUMMY (1)
+    #endif
+#elif defined(__linux__) && !defined(__ANDROID__)
+    #define _SFDLG_LINUX (1)
+    #define _SFDLG_POSIX (1)
+#else
+    #define _SFDLG_DUMMY (1)
+#endif
+
+#if defined(_SFDLG_EMSCRIPTEN)
+    #include <emscripten/emscripten.h>
+#endif
+#if defined(_SFDLG_WINDOWS)
+    #ifndef WIN32_LEAN_AND_MEAN
+    #define WIN32_LEAN_AND_MEAN
+    #endif
+    #ifndef NOMINMAX
+    #define NOMINMAX
+    #endif
+    #include <windows.h>
+    #include <objbase.h>
+    #include <shobjidl.h>
+    #if defined(_MSC_VER)
+    #pragma comment(lib, "ole32")
+    #pragma comment(lib, "shell32")
+    #pragma comment(lib, "user32")
+    #endif
+#endif
+#if defined(_SFDLG_POSIX)
+    #include <sys/types.h>
+    #include <sys/stat.h>
+    #include <fcntl.h>
+    #include <unistd.h>
+    #include <errno.h>
+#endif
+#if defined(_SFDLG_MACOS)
+    #if !defined(__OBJC__)
+    #error "filedialog.c must be compiled as Objective-C on macOS"
+    #endif
+    #import <Cocoa/Cocoa.h>
+#endif
+#if defined(_SFDLG_LINUX)
+    #include <time.h>
+    #include <stdlib.h>
+    #include <spawn.h>
+    #include <fcntl.h>
+    #include <unistd.h>
+    #include <signal.h>
+    #include <errno.h>
+    #include <sys/types.h>
+    #include <sys/wait.h>
+    extern char** environ;
+#endif
+
+// >>structs
+#if defined(_SFDLG_MACOS)
+typedef struct {
+    NSSavePanel* panel;
+} _sfdlg_macos_t;
+#endif
+
+// dialog parameters
+typedef struct {
+    bool save;
+    const char* title;
+    const char* default_folder;
+    const char* default_name;       // save-mode only
+    const void* parent_window;
+} _sfdlg_show_params_t;
+
+// current state of a load or save operation
+typedef struct {
+    bool active;            // from sfdlg_load/save until the response callback
+    bool is_save;
+    bool dialog_done;       // the backend has a dialog result
+    bool io_pending;        // web: async load/save started
+    bool io_done;           // web: async load/save finished
+    sfdlg_error_t error;
+    uint64_t file_size;
+    sfdlg_range_t buffer;   // loaded data, or snapshot of data to save
+    void (*load_callback)(const sfdlg_load_response_t*);
+    void (*save_callback)(const sfdlg_save_response_t*);
+    void* user_data;
+    char path[_SFDLG_MAX_PATH_LENGTH];
+} _sfdlg_op_t;
+
+typedef struct {
+    uint32_t init_tag;
+    bool in_shutdown;
+    bool in_callback;
+    sfdlg_desc_t desc;
+    _sfdlg_op_t op;
+    #if defined(_SFDLG_MACOS)
+    _sfdlg_macos_t macos;
+    #endif
+} _sfdlg_state_t;
+
+static _sfdlg_state_t _sfdlg;
+
+// unique 'session counter' incremented in sfdlg_setup() and not cleared in sfdlg_shutdown()
+// used as marker for async completions to detect whether the async op belongs to the current
+// session.
+static uint32_t _sfdlg_session;
+
+// >>logging
+#if defined(SOKOL_DEBUG)
+#define _SFDLG_LOGITEM_XMACRO(item,msg) #item ": " msg,
+static const char* _sfdlg_log_messages[] = {
+    _SFDLG_LOG_ITEMS
+};
+#undef _SFDLG_LOGITEM_XMACRO
+#endif // SOKOL_DEBUG
+
+#define _SFDLG_PANIC(code) _sfdlg_log(SFDLG_LOGITEM_ ##code, 0, __LINE__)
+#define _SFDLG_ERROR(code) _sfdlg_log(SFDLG_LOGITEM_ ##code, 1, __LINE__)
+#define _SFDLG_WARN(code) _sfdlg_log(SFDLG_LOGITEM_ ##code, 2, __LINE__)
+#define _SFDLG_INFO(code) _sfdlg_log(SFDLG_LOGITEM_ ##code, 3, __LINE__)
+
+_SOKOL_PRIVATE void _sfdlg_log(sfdlg_log_item_t log_item, uint32_t log_level, uint32_t line_nr) {
+    if (_sfdlg.desc.logger.func) {
+        #if defined(SOKOL_DEBUG)
+            const char* filename = __FILE__;
+            const char* message = _sfdlg_log_messages[log_item];
+        #else
+            const char* filename = 0;
+            const char* message = 0;
+        #endif
+        _sfdlg.desc.logger.func("sfdlg", log_level, (uint32_t)log_item, message, line_nr, filename, _sfdlg.desc.logger.user_data);
+    } else {
+        // for log level PANIC it would be 'undefined behaviour' to continue
+        if (log_level == 0) {
+            abort();
+        }
+    }
+}
+
+// >>memory
+_SOKOL_PRIVATE void _sfdlg_clear(void* ptr, size_t size) {
+    SOKOL_ASSERT(ptr && (size > 0));
+    memset(ptr, 0, size);
+}
+
+_SOKOL_PRIVATE void* _sfdlg_malloc(size_t size) {
+    SOKOL_ASSERT(size > 0);
+    void* ptr;
+    if (_sfdlg.desc.allocator.alloc_fn) {
+        ptr = _sfdlg.desc.allocator.alloc_fn(size, _sfdlg.desc.allocator.user_data);
+    } else {
+        ptr = malloc(size);
+    }
+    if (0 == ptr) {
+        _SFDLG_PANIC(MALLOC_FAILED);
+    }
+    return ptr;
+}
+
+_SOKOL_PRIVATE void _sfdlg_free(void* ptr) {
+    if (_sfdlg.desc.allocator.free_fn) {
+        _sfdlg.desc.allocator.free_fn(ptr, _sfdlg.desc.allocator.user_data);
+    } else {
+        free(ptr);
+    }
+}
+
+_SOKOL_PRIVATE void* _sfdlg_malloc_clear(size_t size) {
+    void* ptr = _sfdlg_malloc(size);
+    _sfdlg_clear(ptr, size);
+    return ptr;
+}
+
+_SOKOL_PRIVATE sfdlg_range_t _sfdlg_malloc_range(size_t size) {
+    sfdlg_range_t res;
+    res.ptr = _sfdlg_malloc(size);
+    res.size = size;
+    return res;
+}
+
+// allocates an extra zero sentinel, returns size without sentinel
+_SOKOL_PRIVATE sfdlg_range_t _sfdlg_malloc_range_with_terminating_zero(size_t size) {
+    sfdlg_range_t res;
+    res.ptr = _sfdlg_malloc(size + 1);
+    ((uint8_t*)res.ptr)[size] = 0;
+    res.size = size;
+    return res;
+}
+
+_SOKOL_PRIVATE void _sfdlg_free_range(sfdlg_range_t* data) {
+    SOKOL_ASSERT(data);
+    if (data->ptr) {
+        _sfdlg_free((void*)data->ptr);
+    }
+    data->ptr = 0;
+    data->size = 0;
+}
+
+_SOKOL_PRIVATE sfdlg_range_t _sfdlg_malloc_copy(sfdlg_range_t data) {
+    SOKOL_ASSERT(data.ptr && (data.size > 0));
+    sfdlg_range_t res = _sfdlg_malloc_range(data.size);
+    memcpy((void*)res.ptr, data.ptr, data.size);
+    return res;
+}
+
+_SOKOL_PRIVATE bool _sfdlg_strcpy(const char* src, char* dst, size_t dst_size) {
+    const size_t len = strlen(src);
+    if (len >= dst_size) {
+        dst[0] = 0;
+        return false;
+    }
+    memcpy(dst, src, len + 1);
+    return true;
+}
+
+// >>common
+_SOKOL_PRIVATE bool _sfdlg_valid(void) {
+    return _sfdlg.init_tag == _SFDLG_INIT_TAG;
+}
+
+_SOKOL_PRIVATE void _sfdlg_bump_session(void) {
+    _sfdlg_session += 1;
+    if (_sfdlg_session == 0) {
+        _sfdlg_session = 1;
+    }
+}
+
+_SOKOL_PRIVATE bool _sfdlg_dialog_open(void) {
+    return _sfdlg.op.active && !_sfdlg.op.dialog_done && !_sfdlg.op.io_pending;
+}
+
+_SOKOL_PRIVATE void _sfdlg_dialog_done(sfdlg_error_t error) {
+    _sfdlg.op.error = error;
+    _sfdlg.op.dialog_done = true;
+}
+
+_SOKOL_PRIVATE void _sfdlg_dialog_done_path(const char* path) {
+    SOKOL_ASSERT(path);
+    if (_sfdlg_strcpy(path, _sfdlg.op.path, sizeof(_sfdlg.op.path))) {
+        _sfdlg_dialog_done(SFDLG_ERROR_NONE);
+    } else {
+        _SFDLG_ERROR(PATH_TOO_LONG);
+        _sfdlg_dialog_done(SFDLG_ERROR_PATH_TOO_LONG);
+    }
+}
+
+// >>macos
+#if defined(_SFDLG_MACOS)
+
+#if __has_feature(objc_arc)
+#define _SFDLG_OBJC_RETAIN(obj) (obj)
+#define _SFDLG_OBJC_RELEASE(obj) { obj = nil; }
+#else
+#define _SFDLG_OBJC_RETAIN(obj) [obj retain]
+#define _SFDLG_OBJC_RELEASE(obj) { [obj release]; obj = nil; }
+#endif
+
+_SOKOL_PRIVATE void _sfdlg_macos_done(uint32_t session, NSModalResponse result) {
+    if (!_sfdlg_valid() || _sfdlg.in_shutdown || (session != _sfdlg_session) || !_sfdlg_dialog_open()) {
+        return;
+    }
+    NSURL* url = _sfdlg.macos.panel.URL;
+    if ((result == NSModalResponseOK) && url) {
+        _sfdlg_dialog_done_path(url.fileSystemRepresentation);
+    } else {
+        _sfdlg_dialog_done(SFDLG_ERROR_CANCELLED);
+    }
+    _SFDLG_OBJC_RELEASE(_sfdlg.macos.panel);
+}
+
+_SOKOL_PRIVATE void _sfdlg_macos_setup(void) {
+    SOKOL_ASSERT(nil == _sfdlg.macos.panel);
+}
+
+_SOKOL_PRIVATE void _sfdlg_macos_shutdown(void) {
+    if (_sfdlg.macos.panel) {
+        [_sfdlg.macos.panel cancel:nil];
+        _SFDLG_OBJC_RELEASE(_sfdlg.macos.panel);
+    }
+}
+
+_SOKOL_PRIVATE void _sfdlg_macos_show(const _sfdlg_show_params_t* params) {
+    SOKOL_ASSERT(params);
+    @autoreleasepool {
+        NSSavePanel* panel = nil;
+        if (params->save) {
+            panel = [NSSavePanel savePanel];
+            if (params->default_name) {
+                NSString* name = [NSString stringWithUTF8String:params->default_name];
+                if (name) {
+                    panel.nameFieldStringValue = name;
+                }
+            }
+        } else {
+            NSOpenPanel* open_panel = [NSOpenPanel openPanel];
+            open_panel.canChooseFiles = YES;
+            open_panel.canChooseDirectories = NO;
+            open_panel.allowsMultipleSelection = NO;
+            panel = open_panel;
+        }
+        panel.canCreateDirectories = YES;
+        if (params->title) {
+            NSString* title = [NSString stringWithUTF8String:params->title];
+            if (title) {
+                panel.title = title;
+                panel.message = title;
+            }
+        }
+        if (params->default_folder) {
+            NSString* folder = [NSString stringWithUTF8String:params->default_folder];
+            if (folder) {
+                panel.directoryURL = [NSURL fileURLWithPath:folder isDirectory:YES];
+            }
+        }
+        _sfdlg.macos.panel = _SFDLG_OBJC_RETAIN(panel);
+        const uint32_t session = _sfdlg_session;
+        void (^handler)(NSModalResponse) = ^(NSModalResponse result) {
+            _sfdlg_macos_done(session, result);
+        };
+        if (params->parent_window) {
+            [panel beginSheetModalForWindow:(__bridge NSWindow*)params->parent_window completionHandler:handler];
+        } else {
+            [panel beginWithCompletionHandler:handler];
+        }
+    }
+}
+
+_SOKOL_PRIVATE void _sfdlg_macos_poll(void) {
+    // nothing to do, completion handler is called from macos runloop
+}
+#endif
+
+#if defined(_SFDLG_POSIX)
+_SOKOL_PRIVATE sfdlg_error_t _sfdlg_posix_open_error(sfdlg_error_t other) {
+    return ((errno == ENOENT) || (errno == ENOTDIR)) ? SFDLG_ERROR_FILE_NOT_FOUND : other;
+}
+
+_SOKOL_PRIVATE sfdlg_error_t _sfdlg_posix_load(const char* path, sfdlg_range_t* out_data) {
+    SOKOL_ASSERT(path);
+    SOKOL_ASSERT(out_data && (0 == out_data->ptr) && (0 == out_data->size));
+    const int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        return _sfdlg_posix_open_error(SFDLG_ERROR_READ_FAILED);
+    }
+    sfdlg_error_t err = SFDLG_ERROR_NONE;
+    // make sure it's a file
+    struct stat st;
+    if ((0 != fstat(fd, &st)) || !S_ISREG(st.st_mode)) {
+        err = SFDLG_ERROR_READ_FAILED;
+    } else {
+        *out_data = _sfdlg_malloc_range_with_terminating_zero((size_t)st.st_size);
+        uint8_t* dst = (uint8_t*)out_data->ptr;
+        // NOTE: read loop needed because various platforms have limited read sizes
+        size_t remaining = out_data->size;
+        while (remaining > 0) {
+            const size_t chunk_size = (remaining > 0x40000000) ? 0x40000000 : remaining;
+            const ssize_t bytes_read = read(fd, dst, chunk_size);
+            if (bytes_read <= 0) {
+                err = SFDLG_ERROR_READ_FAILED;
+                break;
+            }
+            dst += bytes_read;
+            remaining -= (size_t)bytes_read;
+        }
+    }
+    close(fd);
+    if (err != SFDLG_ERROR_NONE) {
+        _sfdlg_free_range(out_data);
+    }
+    return err;
+}
+
+_SOKOL_PRIVATE sfdlg_error_t _sfdlg_posix_save(const char* path, sfdlg_range_t data) {
+    SOKOL_ASSERT(path);
+    SOKOL_ASSERT(data.ptr && (data.size > 0));
+    const int fd = open(path, O_WRONLY | O_CREAT | O_NONBLOCK | O_CLOEXEC, 0666);
+    if (fd < 0) {
+        return SFDLG_ERROR_WRITE_FAILED;
+    }
+    sfdlg_error_t err = SFDLG_ERROR_NONE;
+    struct stat st;
+    // check that it's actually a file, and truncate once that's clear
+    if ((0 != fstat(fd, &st)) || !S_ISREG(st.st_mode) || (0 != ftruncate(fd, 0))) {
+        err = SFDLG_ERROR_WRITE_FAILED;
+    } else {
+        const uint8_t* src = (const uint8_t*)data.ptr;
+        size_t remaining = data.size;
+        while (remaining > 0) {
+            const size_t chunk_size = (remaining > 0x40000000) ? 0x40000000 : remaining;
+            const ssize_t bytes_written = write(fd, src, chunk_size);
+            if (bytes_written <= 0) {
+                err = SFDLG_ERROR_WRITE_FAILED;
+                break;
+            }
+            src += bytes_written;
+            remaining -= (size_t)bytes_written;
+        }
+    }
+    if (0 != close(fd)) {
+        err = SFDLG_ERROR_WRITE_FAILED;
+    }
+    return err;
+}
+#endif
+
+_SOKOL_PRIVATE void _sfdlg_setup(void) {
+    #if defined(_SFDLG_MACOS)
+    _sfdlg_macos_setup();
+    #elif defined(_SFDLG_WINDOWS)
+    _sfdlg_win32_setup();
+    #elif defined(_SFDLG_LINUX)
+    _sfdlg_linux_setup();
+    #elif defined(_SFDLG_EMSCRIPTEN)
+    _sfdlg_emsc_setup();
+    #else
+    _sfdlg_dummy_setup();
+    #endif
+}
+
+_SOKOL_PRIVATE void _sfdlg_shutdown(void) {
+    #if defined(_SFDLG_MACOS)
+    _sfdlg_macos_shutdown();
+    #elif defined(_SFDLG_WINDOWS)
+    _sfdlg_win32_shutdown();
+    #elif defined(_SFDLG_LINUX)
+    _sfdlg_linux_shutdown();
+    #elif defined(_SFDLG_EMSCRIPTEN)
+    _sfdlg_emsc_shutdown();
+    #else
+    _sfdlg_dummy_shutdown();
+    #endif
+}
+
+_SOKOL_PRIVATE void _sfdlg_show(const _sfdlg_show_params_t* params) {
+    #if defined(_SFDLG_MACOS)
+    _sfdlg_macos_show(params);
+    #elif defined(_SFDLG_WINDOWS)
+    _sfdlg_win32_show(params);
+    #elif defined(_SFDLG_LINUX)
+    _sfdlg_linux_show(params);
+    #elif defined(_SFDLG_EMSCRIPTEN)
+    _sfdlg_emsc_show(params);
+    #else
+    _sfdlg_dummy_show(params);
+    #endif
+}
+
+_SOKOL_PRIVATE void _sfdlg_poll(void) {
+    #if defined(_SFDLG_MACOS)
+    _sfdlg_macos_poll();
+    #elif defined(_SFDLG_WINDOWS)
+    _sfdlg_win32_poll();
+    #elif defined(_SFDLG_LINUX)
+    _sfdlg_linux_poll();
+    #elif defined(_SFDLG_EMSCRIPTEN)
+    _sfdlg_emsc_poll();
+    #else
+    _sfdlg_dummy_poll();
+    #endif
+}
+
+_SOKOL_PRIVATE void _sfdlg_finish(sfdlg_error_t error) {
+    const bool failed = SFDLG_ERROR_NONE != error;
+    _sfdlg.in_callback = true;
+    if (_sfdlg.op.is_save) {
+        if (_sfdlg.op.save_callback) {
+            sfdlg_save_response_t resp;
+            _sfdlg_clear(&resp, sizeof(resp));
+            resp.success = !failed;
+            resp.failed = failed;
+            resp.cancelled = (error == SFDLG_ERROR_CANCELLED);
+            resp.error_code = error;
+            resp.path = _sfdlg.op.path;
+            if (!failed) {
+                SOKOL_ASSERT(_sfdlg.op.buffer.size > 0);
+                resp.size = _sfdlg.op.buffer.size;
+            }
+            resp.user_data = _sfdlg.op.user_data;
+            _sfdlg.op.save_callback(&resp);
+        }
+    } else {
+        SOKOL_ASSERT(_sfdlg.op.load_callback);
+        sfdlg_load_response_t resp;
+        _sfdlg_clear(&resp, sizeof(resp));
+        resp.success = !failed;
+        resp.failed = failed;
+        resp.cancelled = (error == SFDLG_ERROR_CANCELLED);
+        resp.error_code = error;
+        resp.path = _sfdlg.op.path;
+        if (!failed) {
+            SOKOL_ASSERT(_sfdlg.op.buffer.ptr && (_sfdlg.op.buffer.size > 0));
+            resp.data.ptr = _sfdlg.op.buffer.ptr;
+            resp.data.size = _sfdlg.op.buffer.size;
+        }
+        resp.user_data = _sfdlg.op.user_data;
+        _sfdlg.op.load_callback(&resp);
+    }
+    _sfdlg.in_callback = false;
+    _sfdlg_free_range(&_sfdlg.op.buffer);
+    _sfdlg_clear(&_sfdlg.op, sizeof(_sfdlg.op));
+}
+
+_SOKOL_PRIVATE bool _sfdlg_begin(bool is_save) {
+    SOKOL_ASSERT(!_sfdlg.in_callback);
+    if (_sfdlg.op.active) {
+        _SFDLG_WARN(BUSY);
+        return false;
+    }
+    SOKOL_ASSERT(0 == _sfdlg.op.buffer.ptr);
+    _sfdlg_clear(&_sfdlg.op, sizeof(_sfdlg.op));
+    _sfdlg.op.active = true;
+    _sfdlg.op.is_save = is_save;
+    return true;
+}
+
+_SOKOL_PRIVATE void _sfdlg_start_save(void) {
+    SOKOL_ASSERT(_sfdlg.op.buffer.ptr && (_sfdlg.op.buffer.size > 0));
+    #if defined(_SFDLG_EMSCRIPTEN)
+        _sfdlg.op.io_pending = true;
+        _sfdlg_emsc_save(_sfdlg_session, _sfdlg.op.path, _sfdlg.op.buffer);
+    #elif defined(_SFDLG_WINDOWS)
+        _sfdlg_finish(_sfdlg_win32_save(_sfdlg.op.path, _sfdlg.op.buffer));
+    #elif defined(_SFDLG_POSIX)
+        _sfdlg_finish(_sfdlg_posix_save(_sfdlg.op.path, _sfdlg.op.buffer));
+    #else
+        _sfdlg_finish(SFDLG_ERROR_NOT_SUPPORTED);
+    #endif
+}
+
+_SOKOL_PRIVATE void _sfdlg_start_load(void) {
+    SOKOL_ASSERT(!_sfdlg.op.buffer.ptr && (_sfdlg.op.buffer.size == 0));
+    #if defined(_SFDLG_EMSCRIPTEN)
+        // FIXME FIXME FIXME
+        _sfdlg.op.io_pending = true;
+        _sfdlg_emsc_load(_sfdlg_session);
+    #elif defined(_SFDLG_WINDOWS)
+        _sfdlg_finish(_sfdlg_win32_load(_sfdlg.op.path, &_sfdlg.op.buffer));
+    #elif defined(_SFDLG_POSIX)
+        _sfdlg_finish(_sfdlg_posix_load(_sfdlg.op.path, &_sfdlg.op.buffer));
+    #else
+        _sfdlg_finish(_SFDLG_ERROR_NOT_SUPPORTED);
+    #endif
+}
+
+// >>public
+SOKOL_API_IMPL void sfdlg_setup(const sfdlg_desc_t* desc) {
+    SOKOL_ASSERT(!_sfdlg_valid());
+    SOKOL_ASSERT(desc);
+    SOKOL_ASSERT((desc->allocator.alloc_fn && desc->allocator.free_fn) || (!desc->allocator.alloc_fn && !desc->allocator.free_fn));
+    _sfdlg_bump_session();
+    _sfdlg_clear(&_sfdlg, sizeof(_sfdlg));
+    _sfdlg.init_tag = _SFDLG_INIT_TAG;
+    _sfdlg.desc = *desc;
+    _sfdlg_setup();
+}
+
+SOKOL_API_IMPL void sfdlg_shutdown(void) {
+    SOKOL_ASSERT(_sfdlg_valid());
+    SOKOL_ASSERT(!_sfdlg.in_callback);
+    _sfdlg.in_shutdown = true;
+    _sfdlg_shutdown();
+    if (_sfdlg.op.active) {
+        _sfdlg_finish(SFDLG_ERROR_CANCELLED);
+    }
+    _sfdlg_clear(&_sfdlg, sizeof(_sfdlg));
+}
+
+SOKOL_API_IMPL bool sfdlg_isvalid(void) {
+    return _sfdlg_valid();
+}
+
+SOKOL_API_IMPL bool sfdlg_busy(void) {
+    SOKOL_ASSERT(_sfdlg_valid());
+    return _sfdlg.op.active;
+}
+
+SOKOL_API_IMPL void sfdlg_load(const sfdlg_load_desc_t* desc) {
+    SOKOL_ASSERT(_sfdlg_valid());
+    SOKOL_ASSERT(!_sfdlg.in_callback);
+    SOKOL_ASSERT(desc);
+    SOKOL_ASSERT(desc->callback);
+    if (!_sfdlg_begin(false)) {
+        return;
+    }
+    SOKOL_ASSERT((_sfdlg.op.buffer.ptr == 0) && (_sfdlg.op.buffer.size == 0));
+    _sfdlg.op.load_callback = desc->callback;
+    _sfdlg.op.user_data = desc->user_data;
+    _sfdlg_show_params_t show_params;
+    _sfdlg_clear(&show_params, sizeof(show_params));
+    show_params.title = desc->title;
+    show_params.default_folder = desc->default_folder;
+    show_params.parent_window = desc->parent_window;
+    _sfdlg_show(&show_params);
+}
+
+SOKOL_API_IMPL void sfdlg_save(const sfdlg_save_desc_t* desc) {
+    SOKOL_ASSERT(_sfdlg_valid());
+    SOKOL_ASSERT(!_sfdlg.in_callback);
+    SOKOL_ASSERT(desc);
+    SOKOL_ASSERT(desc->data.ptr && (desc->data.size > 0));
+    if (!_sfdlg_begin(true)) {
+        return;
+    }
+    SOKOL_ASSERT((_sfdlg.op.buffer.ptr == 0) && (_sfdlg.op.buffer.size == 0));
+    _sfdlg.op.buffer = _sfdlg_malloc_copy(desc->data);
+    _sfdlg.op.save_callback = desc->callback;
+    _sfdlg.op.user_data = desc->user_data;
+    _sfdlg_show_params_t show_params;
+    _sfdlg_clear(&show_params, sizeof(show_params));
+    show_params.save = true;
+    show_params.title = desc->title;
+    show_params.default_folder = desc->default_folder;
+    show_params.default_name = desc->default_name;
+    show_params.parent_window = desc->parent_window;
+    _sfdlg_show(&show_params);
+}
+
+SOKOL_API_IMPL void sfdlg_dowork(void) {
+    SOKOL_ASSERT(_sfdlg_valid());
+    SOKOL_ASSERT(!_sfdlg.in_callback);
+    _sfdlg_poll();
+    if (!_sfdlg.op.active) {
+        return;
+    }
+    if (_sfdlg.op.io_pending) {
+        if (_sfdlg.op.io_done) {
+            _sfdlg_finish(_sfdlg.op.error);
+        }
+    } else if (_sfdlg.op.dialog_done) {
+        if (_sfdlg.op.error != SFDLG_ERROR_NONE) {
+            _sfdlg_finish(_sfdlg.op.error);
+        } else if (_sfdlg.op.is_save) {
+            _sfdlg_start_save();
+        } else {
+            _sfdlg_start_load();
+        }
+    }
+}
 
 #endif // SOKOL_FILEDIALOG_IMPL
