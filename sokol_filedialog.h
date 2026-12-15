@@ -598,6 +598,27 @@ _SOKOL_PRIVATE bool _sfdlg_quick_valid(uint32_t quick_slot) {
     return true;
 }
 
+// >>dummy
+#if defined(_SFDLG_DUMMY)
+_SOKOL_PRIVATE void _sfdlg_dummy_setup(void) {
+    // nothing to do
+}
+
+_SOKOL_PRIVATE void _sfdlg_dummy_shutdown(void) {
+    // nothind to do
+}
+
+_SOKOL_PRIVATE void _sfdlg_dummy_show(const _sfdlg_show_params_t* params) {
+    _SOKOL_UNUSED(params);
+    _SFDLG_ERROR(NOT_SUPPORTED);
+    _sfdlg_dialog_done(SFDLG_ERROR_NOT_SUPPORTED);
+}
+
+_SOKOL_PRIVATE void _sfdlg_dummy_poll(void) {
+    // nothing to do
+}
+#endif // dummy
+
 // >>native
 #if !defined(_SFDLG_EMSCRIPTEN)
 _SOKOL_PRIVATE bool _sfdlg_native_quick_begin(uint32_t quick_slot) {
@@ -614,7 +635,7 @@ _SOKOL_PRIVATE void _sfdlg_native_quick_store(uint32_t quick_slot) {
     SOKOL_ASSERT(quick_slot < SFDLG_NUM_QUICKSLOTS);
     _sfdlg_strcpy(_sfdlg.op.path, _sfdlg.quick_slots[quick_slot].path, SFDLG_MAX_PATH_LENGTH);
 }
-#endif
+#endif // native
 
 // >>macos
 #if defined(_SFDLG_MACOS)
@@ -696,7 +717,7 @@ _SOKOL_PRIVATE void _sfdlg_macos_show(const _sfdlg_show_params_t* params) {
 _SOKOL_PRIVATE void _sfdlg_macos_poll(void) {
     // nothing to do, completion handler is called from macos runloop
 }
-#endif
+#endif // macos
 
 // >>emscripten
 #if defined(_SFDLG_EMSCRIPTEN)
@@ -1061,7 +1082,7 @@ _SOKOL_PRIVATE sfdlg_error_t _sfdlg_posix_save(const char* path, sfdlg_range_t d
     }
     return err;
 }
-#endif
+#endif // posix
 
 _SOKOL_PRIVATE void _sfdlg_setup(void) {
     #if defined(_SFDLG_MACOS)
