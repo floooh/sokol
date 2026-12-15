@@ -75,6 +75,7 @@ extern "C" {
 // public constants
 enum {
     SFDLG_MAX_PATH_LENGTH = 4096,
+    SFDLG_NUM_QUICKSLOTS = 8,
 };
 
 /*
@@ -140,6 +141,7 @@ typedef struct sfdlg_load_response_t {
     FIXME FIXME FIXME
 */
 typedef struct sfdlg_load_desc_t {
+    uint32_t quick_slot;        // quick slot index where the picked path will be stored
     const char* title;          // optional
     const char* default_folder; // optional, absolute or relative to the current directory (ignored on the web)
     const void* parent_window;  // optional: NSWindow*, HWND or X11 Window (get with sapp_window_handle())
@@ -168,6 +170,8 @@ typedef struct sfdlg_save_response_t {
     FIXME FIXME FIXME
 */
 typedef struct sfdlg_save_desc_t {
+    uint32_t quick_slot;        // slot to use for quick-save path
+    bool quick_save;            // when true, skip save-dialog if quick-save path is set
     const char* title;          // optional
     const char* default_folder; // optional, absolute or relative to the current directory (ignored on the web), see FOLDERS
     const char* default_name;   // optional (web: the suggested or download name, default 'untitled')
@@ -197,6 +201,7 @@ typedef struct sfdlg_save_desc_t {
     _SFDLG_LOGITEM_XMACRO(WIN32_SHUTDOWN_TIMEOUT, "dialog thread did not end in sfdlg_shutdown()") \
     _SFDLG_LOGITEM_XMACRO(LINUX_ARGS_TOO_LONG, "zenity/kdialog command line too long (title or default path)") \
     _SFDLG_LOGITEM_XMACRO(LINUX_NO_DIALOG_TOOL, "neither zenity nor kdialog could be started") \
+    _SFDLG_LOGITEM_XMACRO(INVALID_QUICK_SLOT, ".quick_slot is out of range (SFDLG_NUM_QUICKSLOTS)") \
 
 #define _SFDLG_LOGITEM_XMACRO(item,msg) SFDLG_LOGITEM_##item,
 typedef enum sfdlg_log_item_t {
@@ -410,6 +415,7 @@ typedef struct {
     bool dialog_done;       // the backend has a dialog result
     bool io_pending;        // web: async load/save started
     bool io_done;           // web: async load/save finished
+    uint32_t quick_slot;
     sfdlg_error_t error;
     sfdlg_range_t buffer;   // loaded data, or snapshot of data to save
     void (*load_callback)(const sfdlg_load_response_t*);
@@ -426,6 +432,11 @@ typedef struct {
     _sfdlg_op_t op;
     #if defined(_SFDLG_MACOS)
     _sfdlg_macos_t macos;
+    #endif
+    #if !defined(_SFDLG_EMSCRIPTEN)
+    struct {
+        char path[SFDLG_MAX_PATH_LENGTH];
+    } quick_slots[SFDLG_NUM_QUICKSLOTS];
     #endif
 } _sfdlg_t;
 
@@ -574,6 +585,32 @@ _SOKOL_PRIVATE void _sfdlg_dialog_done_path(const char* path) {
         _sfdlg_dialog_done(SFDLG_ERROR_PATH_TOO_LONG);
     }
 }
+
+_SOKOL_PRIVATE bool _sfdlg_quick_valid(uint32_t quick_slot) {
+    if (quick_slot >= SFDLG_NUM_QUICKSLOTS) {
+        _SFDLG_ERROR(INVALID_QUICK_SLOT);
+        return false;
+    }
+    return true;
+}
+
+// >>native
+#if !defined(_SFDLG_EMSCRIPTEN)
+_SOKOL_PRIVATE bool _sfdlg_native_quick_begin(uint32_t quick_slot) {
+    SOKOL_ASSERT(quick_slot < SFDLG_NUM_QUICKSLOTS);
+    const char* path = _sfdlg.quick_slots[quick_slot].path;
+    if (path[0]) {
+        return _sfdlg_strcpy(path, _sfdlg.op.path, sizeof(_sfdlg.op.path));
+    } else {
+        return false;
+    }
+}
+
+_SOKOL_PRIVATE void _sfdlg_native_quick_store(uint32_t quick_slot) {
+    SOKOL_ASSERT(quick_slot < SFDLG_NUM_QUICKSLOTS);
+    _sfdlg_strcpy(_sfdlg.op.path, _sfdlg.quick_slots[quick_slot].path, SFDLG_MAX_PATH_LENGTH);
+}
+#endif
 
 // >>macos
 #if defined(_SFDLG_MACOS)
@@ -786,8 +823,29 @@ _SOKOL_PRIVATE void _sfdlg_poll(void) {
     #endif
 }
 
+_SOKOL_PRIVATE bool _sfdlg_quick_begin(uint32_t quick_slot) {
+    SOKOL_ASSERT(quick_slot < SFDLG_NUM_QUICKSLOTS);
+    #if defined(_SFDLG_EMSCRIPTEN)
+    return _sfdlg_emsc_quick_begin(quick_slot);
+    #else
+    return _sfdlg_native_quick_begin(quick_slot);
+    #endif
+}
+
+_SOKOL_PRIVATE void _sfdlg_quick_store(uint32_t quick_slot) {
+    SOKOL_ASSERT(quick_slot < SFDLG_NUM_QUICKSLOTS);
+    #if defined(_SFDLG_EMSCRIPTEN)
+    _sfdlg_emsc_quick_store(quick_slot);
+    #else
+    _sfdlg_native_quick_store(quick_slot);
+    #endif
+}
+
 _SOKOL_PRIVATE void _sfdlg_finish(sfdlg_error_t error) {
     const bool failed = SFDLG_ERROR_NONE != error;
+    if (!failed && _sfdlg_quick_valid(_sfdlg.op.quick_slot)) {
+        _sfdlg_quick_store(_sfdlg.op.quick_slot);
+    }
     _sfdlg.in_callback = true;
     if (_sfdlg.op.is_save) {
         if (_sfdlg.op.save_callback) {
@@ -913,6 +971,7 @@ SOKOL_API_IMPL bool sfdlg_load(const sfdlg_load_desc_t* desc) {
     SOKOL_ASSERT((_sfdlg.op.buffer.ptr == 0) && (_sfdlg.op.buffer.size == 0));
     _sfdlg.op.load_callback = desc->callback;
     _sfdlg.op.user_data = desc->user_data;
+    _sfdlg.op.quick_slot = desc->quick_slot;
     _sfdlg_show_params_t show_params;
     _sfdlg_clear(&show_params, sizeof(show_params));
     show_params.title = desc->title;
@@ -934,14 +993,21 @@ SOKOL_API_IMPL bool sfdlg_save(const sfdlg_save_desc_t* desc) {
     _sfdlg.op.buffer = _sfdlg_malloc_copy(desc->data);
     _sfdlg.op.save_callback = desc->callback;
     _sfdlg.op.user_data = desc->user_data;
-    _sfdlg_show_params_t show_params;
-    _sfdlg_clear(&show_params, sizeof(show_params));
-    show_params.save = true;
-    show_params.title = desc->title;
-    show_params.default_folder = desc->default_folder;
-    show_params.default_name = desc->default_name;
-    show_params.parent_window = desc->parent_window;
-    _sfdlg_show(&show_params);
+    _sfdlg.op.quick_slot = desc->quick_slot;
+    if (desc->quick_save && _sfdlg_quick_valid(desc->quick_slot) && _sfdlg_quick_begin(desc->quick_slot)) {
+        // quick-save without save dialog
+        _sfdlg_dialog_done(SFDLG_ERROR_NONE);
+    } else {
+        // regular save, show save dialog
+        _sfdlg_show_params_t show_params;
+        _sfdlg_clear(&show_params, sizeof(show_params));
+        show_params.save = true;
+        show_params.title = desc->title;
+        show_params.default_folder = desc->default_folder;
+        show_params.default_name = desc->default_name;
+        show_params.parent_window = desc->parent_window;
+        _sfdlg_show(&show_params);
+    }
     return true;
 }
 
