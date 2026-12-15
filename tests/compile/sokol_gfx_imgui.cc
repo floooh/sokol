@@ -6,6 +6,6 @@
 #include "sokol_gfx_imgui.h"
 
 void use_gfx_imgui_impl() {
-    sgimgui_setup({ });
+    sgimgui_setup(sgimgui_desc_t{});
     sgimgui_shutdown();
 }
