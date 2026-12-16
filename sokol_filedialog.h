@@ -1397,37 +1397,45 @@ _SOKOL_PRIVATE void _sfdlg_emsc_quick_store(uint32_t quick_slot) {
 // >>posix
 #if defined(_SFDLG_POSIX)
 _SOKOL_PRIVATE sfdlg_error_t _sfdlg_posix_open_error(sfdlg_error_t other) {
-    return ((errno == ENOENT) || (errno == ENOTDIR)) ? SFDLG_ERROR_FILE_NOT_FOUND : other;
+    if ((errno == ENOENT) || (errno == ENOTDIR)) {
+        return SFDLG_ERROR_FILE_NOT_FOUND;
+    }
+    return other;
+}
+
+_SOKOL_PRIVATE sfdlg_error_t _sfdlg_posix_read_file(int fd, size_t file_size, sfdlg_range_t* out_data) {
+    *out_data = _sfdlg_malloc_range_with_terminating_zero(file_size);
+    uint8_t* dst = (uint8_t*)out_data->ptr;
+    // read in a loop because various platforms have read size limitations
+    size_t remaining = out_data->size;
+    while (remaining > 0) {
+        const size_t chunk_size = (remaining > _SFDLG_IO_CHUNK_SIZE) ? _SFDLG_IO_CHUNK_SIZE : remaining;
+        const ssize_t bytes_read = read(fd, dst, chunk_size);
+        if (bytes_read <= 0) {
+            return SFDLG_ERROR_READ_FAILED;
+        }
+        dst += bytes_read;
+        remaining -= (size_t)bytes_read;
+    }
+    return SFDLG_ERROR_NONE;
 }
 
 _SOKOL_PRIVATE sfdlg_error_t _sfdlg_posix_load(const char* path, sfdlg_range_t* out_data) {
     SOKOL_ASSERT(path);
     SOKOL_ASSERT(out_data && (0 == out_data->ptr) && (0 == out_data->size));
-    const int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    // only accept regular files
+    struct stat st;
+    if (0 != stat(path, &st)) {
+        return _sfdlg_posix_open_error(SFDLG_ERROR_READ_FAILED);
+    }
+    if (!S_ISREG(st.st_mode)) {
+        return SFDLG_ERROR_READ_FAILED;
+    }
+    const int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
         return _sfdlg_posix_open_error(SFDLG_ERROR_READ_FAILED);
     }
-    sfdlg_error_t err = SFDLG_ERROR_NONE;
-    // make sure it's a file
-    struct stat st;
-    if ((0 != fstat(fd, &st)) || !S_ISREG(st.st_mode)) {
-        err = SFDLG_ERROR_READ_FAILED;
-    } else {
-        *out_data = _sfdlg_malloc_range_with_terminating_zero((size_t)st.st_size);
-        uint8_t* dst = (uint8_t*)out_data->ptr;
-        // NOTE: read loop needed because various platforms have limited read sizes
-        size_t remaining = out_data->size;
-        while (remaining > 0) {
-            const size_t chunk_size = (remaining > _SFDLG_IO_CHUNK_SIZE) ? _SFDLG_IO_CHUNK_SIZE : remaining;
-            const ssize_t bytes_read = read(fd, dst, chunk_size);
-            if (bytes_read <= 0) {
-                err = SFDLG_ERROR_READ_FAILED;
-                break;
-            }
-            dst += bytes_read;
-            remaining -= (size_t)bytes_read;
-        }
-    }
+    const sfdlg_error_t err = _sfdlg_posix_read_file(fd, (size_t)st.st_size, out_data);
     close(fd);
     if (err != SFDLG_ERROR_NONE) {
         _sfdlg_free_range(out_data);
@@ -1435,32 +1443,36 @@ _SOKOL_PRIVATE sfdlg_error_t _sfdlg_posix_load(const char* path, sfdlg_range_t* 
     return err;
 }
 
+_SOKOL_PRIVATE sfdlg_error_t _sfdlg_posix_write_file(int fd, sfdlg_range_t data) {
+    const uint8_t* src = (const uint8_t*)data.ptr;
+    size_t remaining = data.size;
+    while (remaining > 0) {
+        const size_t chunk_size = (remaining > _SFDLG_IO_CHUNK_SIZE) ? _SFDLG_IO_CHUNK_SIZE : remaining;
+        const ssize_t bytes_written = write(fd, src, chunk_size);
+        if (bytes_written <= 0) {
+            return SFDLG_ERROR_WRITE_FAILED;
+        }
+        src += bytes_written;
+        remaining -= (size_t)bytes_written;
+    }
+    return SFDLG_ERROR_NONE;
+}
+
 _SOKOL_PRIVATE sfdlg_error_t _sfdlg_posix_save(const char* path, sfdlg_range_t data) {
     SOKOL_ASSERT(path);
     SOKOL_ASSERT(data.ptr && (data.size > 0));
-    const int fd = open(path, O_WRONLY | O_CREAT | O_NONBLOCK | O_CLOEXEC, 0666);
+    // if the file exists it must be a regular file (otherwise open creates the file)
+    struct stat st;
+    if (0 == stat(path, &st)) {
+        if (!S_ISREG(st.st_mode)) {
+            return SFDLG_ERROR_WRITE_FAILED;
+        }
+    }
+    const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
     if (fd < 0) {
         return SFDLG_ERROR_WRITE_FAILED;
     }
-    sfdlg_error_t err = SFDLG_ERROR_NONE;
-    struct stat st;
-    // check that it's actually a file, and truncate once that's clear
-    if ((0 != fstat(fd, &st)) || !S_ISREG(st.st_mode) || (0 != ftruncate(fd, 0))) {
-        err = SFDLG_ERROR_WRITE_FAILED;
-    } else {
-        const uint8_t* src = (const uint8_t*)data.ptr;
-        size_t remaining = data.size;
-        while (remaining > 0) {
-            const size_t chunk_size = (remaining > _SFDLG_IO_CHUNK_SIZE) ? _SFDLG_IO_CHUNK_SIZE : remaining;
-            const ssize_t bytes_written = write(fd, src, chunk_size);
-            if (bytes_written <= 0) {
-                err = SFDLG_ERROR_WRITE_FAILED;
-                break;
-            }
-            src += bytes_written;
-            remaining -= (size_t)bytes_written;
-        }
-    }
+    sfdlg_error_t err = _sfdlg_posix_write_file(fd, data);
     if (0 != close(fd)) {
         err = SFDLG_ERROR_WRITE_FAILED;
     }
