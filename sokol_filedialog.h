@@ -283,6 +283,7 @@ inline bool sfdlg_save(const sfdlg_save_desc_t& desc) { return sfdlg_save(&desc)
 
 #define _SFDLG_MAX_TITLE_LENGTH (256)
 #define _SFDLG_INIT_TAG (0xABCD5678)
+#define _SFDLG_IO_CHUNK_SIZE (0x40000000)  // 1 GB
 
 #ifndef SOKOL_API_IMPL
     #define SOKOL_API_IMPL
@@ -398,6 +399,23 @@ typedef struct {
 } _sfdlg_macos_t;
 #endif
 
+#if defined(_SFDLG_WINDOWS)
+typedef struct {
+    struct {
+        HANDLE handle;
+        bool save;
+        HWND owner;
+        wchar_t title[_SFDLG_MAX_TITLE_LENGTH];
+        wchar_t default_folder[SFDLG_MAX_PATH_LENGTH];
+        wchar_t default_name[SFDLG_MAX_PATH_LENGTH];
+    } thread;
+    sfdlg_error_t error;
+    wchar_t result[SFDLG_MAX_PATH_LENGTH];
+    // main thread scratch buffer for file io
+    wchar_t io_path[SFDLG_MAX_PATH_LENGTH];
+} _sfdlg_win32_t;
+#endif
+
 // dialog parameters
 typedef struct {
     bool save;
@@ -432,6 +450,9 @@ typedef struct {
     _sfdlg_op_t op;
     #if defined(_SFDLG_MACOS)
     _sfdlg_macos_t macos;
+    #endif
+    #if defined(_SFDLG_WINDOWS)
+    _sfdlg_win32_t win32;
     #endif
     #if !defined(_SFDLG_EMSCRIPTEN)
     struct {
@@ -640,6 +661,17 @@ _SOKOL_PRIVATE void _sfdlg_native_quick_store(uint32_t quick_slot) {
 // >>macos
 #if defined(_SFDLG_MACOS)
 
+_SOKOL_PRIVATE void _sfdlg_macos_setup(void) {
+    SOKOL_ASSERT(nil == _sfdlg.macos.panel);
+}
+
+_SOKOL_PRIVATE void _sfdlg_macos_shutdown(void) {
+    if (_sfdlg.macos.panel) {
+        [_sfdlg.macos.panel cancel:nil];
+        _SFDLG_OBJC_RELEASE(_sfdlg.macos.panel);
+    }
+}
+
 _SOKOL_PRIVATE void _sfdlg_macos_done(uint32_t session, NSModalResponse result) {
     if (!_sfdlg_current_session(session) || !_sfdlg_dialog_open()) {
         return;
@@ -654,17 +686,6 @@ _SOKOL_PRIVATE void _sfdlg_macos_done(uint32_t session, NSModalResponse result) 
         _sfdlg_dialog_done(SFDLG_ERROR_CANCELLED);
     }
     _SFDLG_OBJC_RELEASE(_sfdlg.macos.panel);
-}
-
-_SOKOL_PRIVATE void _sfdlg_macos_setup(void) {
-    SOKOL_ASSERT(nil == _sfdlg.macos.panel);
-}
-
-_SOKOL_PRIVATE void _sfdlg_macos_shutdown(void) {
-    if (_sfdlg.macos.panel) {
-        [_sfdlg.macos.panel cancel:nil];
-        _SFDLG_OBJC_RELEASE(_sfdlg.macos.panel);
-    }
 }
 
 _SOKOL_PRIVATE void _sfdlg_macos_show(const _sfdlg_show_params_t* params) {
@@ -718,6 +739,109 @@ _SOKOL_PRIVATE void _sfdlg_macos_poll(void) {
     // nothing to do, completion handler is called from macos runloop
 }
 #endif // macos
+
+// >>windows
+// >>win32
+#if defined(_SFDLG_WINDOWS)
+_SOKOL_PRIVATE bool _sfdlg_win32_utf8_to_wide(const char* src, wchar_t* dst, int dst_num) {
+    dst[0] = 0;
+    return 0 != MultiByteToWideChar(CP_UTF8, 0, src, -1, dst, dst_num);
+}
+
+_SOKOL_PRIVATE bool _sfdlg_win32_wide_to_utf8(const wchar_t* src, char* dst, size_t dst_size) {
+    dst[0] = 0;
+    return 0 != WideCharToMultiByte(CP_UTF8, 0, src, -1, dst, (int)dst_size, NULL, NULL);
+}
+
+_SOKOL_PRIVATE sfdlg_error_t _sfdlg_win32_open_error(sfdlg_error_t other) {
+    const DWORD err = GetLastError();
+    if ((err == ERROR_FILE_NOT_FOUND) || (err == ERROR_PATH_NOT_FOUND)) {
+        return SFDLG_ERROR_FILE_NOT_FOUND;
+    }
+    return other;
+}
+
+_SOKOL_PRIVATE sfdlg_error_t _sfdlg_win32_read_file(HANDLE h, sfdlg_range_t* out_data) {
+    LARGE_INTEGER size;
+    if (!GetFileSizeEx(h, &size)) {
+        return SFDLG_ERROR_READ_FAILED;
+    }
+    *out_data = _sfdlg_malloc_range_with_terminating_zero((size_t)size.QuadPart);
+    uint8_t* dst = (uint8_t*)out_data->ptr;
+    DWORD remaining = (DWORD)out_data->size;
+    while (remaining > 0) {
+        const DWORD chunk_size = (remaining > _SFDLG_IO_CHUNK_SIZE) ? _SFDLG_IO_CHUNK_SIZE : remaining;
+        DWORD bytes_read = 0;
+        if (!ReadFile(h, dst, chunk_size, &bytes_read, NULL)) {
+            return SFDLG_ERROR_READ_FAILED;
+        }
+        if (bytes_read != chunk_size) {
+            return SFDLG_ERROR_READ_FAILED;
+        }
+        dst += bytes_read;
+        remaining -= bytes_read;
+    }
+    return SFDLG_ERROR_NONE;
+}
+
+_SOKOL_PRIVATE sfdlg_error_t _sfdlg_win32_load(const char* path, sfdlg_range_t* out_data) {
+    SOKOL_ASSERT(path);
+    SOKOL_ASSERT(out_data && (0 == out_data->ptr) && (0 == out_data->size));
+    wchar_t* wpath = _sfdlg.win32.io_path;
+    if (!_sfdlg_win32_utf8_to_wide(path, wpath, SFDLG_MAX_PATH_LENGTH)) {
+        return SFDLG_ERROR_PATH_TOO_LONG;
+    }
+    const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    HANDLE h = CreateFileW(wpath, GENERIC_READ, share, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        return _sfdlg_win32_open_error(SFDLG_ERROR_READ_FAILED);
+    }
+    const sfdlg_error_t err = _sfdlg_win32_read_file(h, out_data);
+    CloseHandle(h);
+    if (err != SFDLG_ERROR_NONE) {
+        _sfdlg_free_range(out_data);
+    }
+    return err;
+}
+
+_SOKOL_PRIVATE sfdlg_error_t _sfdlg_win32_write_file(HANDLE h, sfdlg_range_t data) {
+    const uint8_t* src = (const uint8_t*)data.ptr;
+    DWORD remaining = (DWORD)data.size;
+    while (remaining > 0) {
+        const DWORD chunk_size = (remaining > _SFDLG_IO_CHUNK_SIZE) ? _SFDLG_IO_CHUNK_SIZE : remaining;
+        DWORD bytes_written = 0;
+        if (!WriteFile(h, src, chunk_size, &bytes_written, NULL)) {
+            return SFDLG_ERROR_WRITE_FAILED;
+        }
+        if (bytes_written != chunk_size) {
+            return SFDLG_ERROR_WRITE_FAILED;
+        }
+        src += bytes_written;
+        remaining -= bytes_written;
+    }
+    return SFDLG_ERROR_NONE;
+}
+
+_SOKOL_PRIVATE sfdlg_error_t _sfdlg_win32_save(const char* path, sfdlg_range_t data) {
+    SOKOL_ASSERT(path);
+    SOKOL_ASSERT(data.ptr && (data.size > 0));
+    wchar_t* wpath = _sfdlg.win32.io_path;
+    if (!_sfdlg_win32_utf8_to_wide(path, wpath, SFDLG_MAX_PATH_LENGTH)) {
+        return SFDLG_ERROR_PATH_TOO_LONG;
+    }
+    // NOTE: CREATE_ALWAYS fails on existing hidden or system files
+    HANDLE h = CreateFileW(wpath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        return SFDLG_ERROR_WRITE_FAILED;
+    }
+    sfdlg_error_t err = _sfdlg_win32_write_file(h, data);
+    if (!CloseHandle(h)) {
+        err = SFDLG_ERROR_WRITE_FAILED;
+    }
+    return err;
+}
+
+#endif // windows
 
 // >>emscripten
 #if defined(_SFDLG_EMSCRIPTEN)
@@ -1011,6 +1135,7 @@ _SOKOL_PRIVATE void _sfdlg_emsc_quick_store(uint32_t quick_slot) {
 }
 #endif // emscripten
 
+// >>posix
 #if defined(_SFDLG_POSIX)
 _SOKOL_PRIVATE sfdlg_error_t _sfdlg_posix_open_error(sfdlg_error_t other) {
     return ((errno == ENOENT) || (errno == ENOTDIR)) ? SFDLG_ERROR_FILE_NOT_FOUND : other;
@@ -1034,7 +1159,7 @@ _SOKOL_PRIVATE sfdlg_error_t _sfdlg_posix_load(const char* path, sfdlg_range_t* 
         // NOTE: read loop needed because various platforms have limited read sizes
         size_t remaining = out_data->size;
         while (remaining > 0) {
-            const size_t chunk_size = (remaining > 0x40000000) ? 0x40000000 : remaining;
+            const size_t chunk_size = (remaining > _SFDLG_IO_CHUNK_SIZE) ? _SFDLG_IO_CHUNK_SIZE : remaining;
             const ssize_t bytes_read = read(fd, dst, chunk_size);
             if (bytes_read <= 0) {
                 err = SFDLG_ERROR_READ_FAILED;
@@ -1067,7 +1192,7 @@ _SOKOL_PRIVATE sfdlg_error_t _sfdlg_posix_save(const char* path, sfdlg_range_t d
         const uint8_t* src = (const uint8_t*)data.ptr;
         size_t remaining = data.size;
         while (remaining > 0) {
-            const size_t chunk_size = (remaining > 0x40000000) ? 0x40000000 : remaining;
+            const size_t chunk_size = (remaining > _SFDLG_IO_CHUNK_SIZE) ? _SFSLG_IO_CHUNK_SIZE : remaining;
             const ssize_t bytes_written = write(fd, src, chunk_size);
             if (bytes_written <= 0) {
                 err = SFDLG_ERROR_WRITE_FAILED;
