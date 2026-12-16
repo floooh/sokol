@@ -7915,7 +7915,9 @@ _SOKOL_PRIVATE void _sapp_macos_frame(void) {
                               defer:(BOOL)flag {
     if (self = [super initWithContentRect:contentRect styleMask:style backing:backingStoreType defer:flag]) {
         #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 101300
+        if (_sapp.drop.enabled) {
             [self registerForDraggedTypes:[NSArray arrayWithObject:NSPasteboardTypeFileURL]];
+        }
         #endif
     }
     return self;
@@ -7930,6 +7932,9 @@ _SOKOL_PRIVATE void _sapp_macos_frame(void) {
 }
 
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    if (!_sapp.drop.enabled) {
+        return NO;
+    }
     #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 101300
     NSPasteboard *pboard = [sender draggingPasteboard];
     if ([pboard.types containsObject:NSPasteboardTypeFileURL]) {
