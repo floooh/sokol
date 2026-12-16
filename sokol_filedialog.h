@@ -743,6 +743,62 @@ _SOKOL_PRIVATE void _sfdlg_macos_poll(void) {
 // >>windows
 // >>win32
 #if defined(_SFDLG_WINDOWS)
+
+#if defined(__cplusplus)
+#define _sfdlg_win32_com(obj, method, ...) ((obj)->method(__VA_ARGS__))
+#define _sfdlg_win32_com0(obj, method) ((obj)->method())
+#define _sfdlg_win32_refiid(iid) iid
+#else
+#define _sfdlg_win32_com(obj, method, ...) ((obj)->lpVtbl->method((obj), __VA_ARGS__))
+#define _sfdlg_win32_com0(obj, method) ((obj)->lpVtbl->method(obj))
+#define _sfdlg_win32_refiid(iid) &iid
+#endif
+
+static const CLSID _sfdlg_win32_clsid_file_open_dialog = { 0xDC1C5A9C, 0xE88A, 0x4DDE, { 0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7 } };
+static const CLSID _sfdlg_win32_clsid_file_save_dialog = { 0xC0B4E2F3, 0xBA21, 0x4773, { 0x8D, 0xBA, 0x33, 0x5E, 0xC9, 0x46, 0xEB, 0x8B } };
+static const IID _sfdlg_win32_iid_file_dialog          = { 0x42F85136, 0xDB7E, 0x439C, { 0x85, 0xF1, 0xE4, 0x07, 0x5D, 0x13, 0x5F, 0xC8 } };
+static const IID _sfdlg_win32_iid_shell_item           = { 0x43826D1E, 0xE718, 0x42EE, { 0xBC, 0x55, 0xA1, 0xE2, 0x61, 0xC3, 0x7B, 0xFE } };
+
+static inline HRESULT _sfdlg_win32_dlg_GetOptions(IFileDialog* self, FILEOPENDIALOGOPTIONS* pfos) {
+    return _sfdlg_win32_com(self, GetOptions, pfos);
+}
+
+static inline HRESULT _sfdlg_win32_dlg_SetOptions(IFileDialog* self, FILEOPENDIALOGOPTIONS fos) {
+    return _sfdlg_win32_com(self, SetOptions, fos);
+}
+
+static inline HRESULT _sfdlg_win32_dlg_SetFileName(IFileDialog* self, LPCWSTR pszName) {
+    return _sfdlg_win32_com(self, SetFileName, pszName);
+}
+
+static inline HRESULT _sfdlg_win32_dlg_SetTitle(IFileDialog* self, LPCWSTR pszTitle) {
+    return _sfdlg_win32_com(self, SetTitle, pszTitle);
+}
+
+static inline HRESULT _sfdlg_win32_dlg_SetFolder(IFileDialog* self, IShellItem* psi) {
+    return _sfdlg_win32_com(self, SetFolder, psi);
+}
+
+static inline HRESULT _sfdlg_win32_dlg_Show(IFileDialog* self, HWND hwndOwner) {
+    return _sfdlg_win32_com(self, Show, hwndOwner);
+}
+
+static inline HRESULT _sfdlg_win32_dlg_GetResult(IFileDialog* self, IShellItem** ppsi) {
+    return _sfdlg_win32_com(self, GetResult, ppsi);
+}
+
+static inline void _sfdlg_win32_dlg_Release(IFileDialog* self) {
+    _sfdlg_win32_com0(self, Release);
+}
+
+static inline HRESULT _sfdlg_win32_item_GetDisplayName(IShellItem* self, SIGDN sigdnName, LPWSTR* ppszName) {
+    return _sfdlg_win32_com(self, GetDisplayName, sigdnName, ppszName);
+}
+
+static inline void _sfdlg_win32_item_Release(IShellItem* self) {
+    _sfdlg_win32_com0(self, Release);
+}
+
 _SOKOL_PRIVATE bool _sfdlg_win32_utf8_to_wide(const char* src, wchar_t* dst, int dst_num) {
     dst[0] = 0;
     return 0 != MultiByteToWideChar(CP_UTF8, 0, src, -1, dst, dst_num);
