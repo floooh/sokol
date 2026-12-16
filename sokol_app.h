@@ -2297,6 +2297,9 @@ SOKOL_APP_API_DECL const char* sapp_get_dropped_file_path(int index);
 /* special run-function for SOKOL_NO_ENTRY (in standard mode this is an empty stub) */
 SOKOL_APP_API_DECL void sapp_run(const sapp_desc* desc);
 
+/* return platform specific window handle (see Sapp_win32_get_window() etc...) */
+SOKOL_APP_API_DECL const void* sapp_get_platform_window_handle(void);
+
 /* EGL: get EGLDisplay object */
 SOKOL_APP_API_DECL const void* sapp_egl_get_display(void);
 /* EGL: get EGLContext object */
@@ -15119,6 +15122,22 @@ _SOKOL_PRIVATE const void* _sapp_android_get_native_window(void) {
     #endif
 }
 
+_SOKOL_PRIVATE const void* _sapp_get_platform_window_handle(void) {
+    #if defined(_SAPP_MACOS)
+        return _sapp_macos_get_window();
+    #elif defined(_SAPP_IOS)
+        return _sapp_ios_get_window();
+    #elif defined(_SAPP_WIN32)
+        return _sapp_win32_get_window();
+    #elif defined(_SAPP_LINUX)
+        return _sapp_x11_get_window();
+    #elif defined(_SAPP_ANDROID)
+        return _sapp_android_get_native_window();
+    #else
+        return 0;
+    #endif
+}
+
 _SOKOL_PRIVATE sapp_desc _sapp_desc_defaults(const sapp_desc* desc) {
     SOKOL_ASSERT(desc);
     SOKOL_ASSERT((desc->allocator.alloc_fn && desc->allocator.free_fn) || (!desc->allocator.alloc_fn && !desc->allocator.free_fn));
@@ -15438,6 +15457,11 @@ SOKOL_API_IMPL sapp_environment sapp_get_environment(void) {
 SOKOL_API_IMPL sapp_swapchain sapp_acquire_swapchain(void) {
     SOKOL_ASSERT(_sapp.valid);
     return _sapp_acquire_swapchain();
+}
+
+SOKOL_API_IMPL const void* sapp_get_platform_window_handle(void) {
+    SOKOL_ASSERT(_sapp.valid);
+    return _sapp_get_platform_window_handle();
 }
 
 SOKOL_API_IMPL const void* sapp_macos_get_window(void) {
