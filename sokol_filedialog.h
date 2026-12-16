@@ -404,7 +404,7 @@ typedef struct {
     struct {
         HANDLE handle;
         bool save;
-        HWND owner;
+        HWND parent_window;
         wchar_t title[_SFDLG_MAX_TITLE_LENGTH];
         wchar_t default_folder[SFDLG_MAX_PATH_LENGTH];
         wchar_t default_name[SFDLG_MAX_PATH_LENGTH];
@@ -592,6 +592,7 @@ _SOKOL_PRIVATE bool _sfdlg_dialog_open(void) {
     return _sfdlg.op.active && !_sfdlg.op.dialog_done && !_sfdlg.op.io_pending;
 }
 
+// NOTE: this function may be called from a different thread on Windows
 _SOKOL_PRIVATE bool _sfdlg_current_session(uint32_t session) {
     return _sfdlg_valid() && !_sfdlg.in_shutdown && (session == _sfdlg_session);
 }
@@ -896,6 +897,101 @@ _SOKOL_PRIVATE sfdlg_error_t _sfdlg_win32_save(const char* path, sfdlg_range_t d
     }
     return err;
 }
+
+// get selected path after a Show() (runs in dialog thread)
+_SOKOL_PRIVATE sfdlg_error_t _sfdlg_win32_thread_get_result(IFileDialog* dlg, wchar_t* result, int result_num) {
+    SOKOL_ASSERT(dlg && result && (result_num > 1));
+    IShellItem* item = 0;
+    HRESULT hr = _sfdlg_win32_dlg_GetResult(dlg, &item);
+    if (FAILED(hr)) {
+        return SFDLG_ERROR_DIALOG_FAILED;
+    }
+    PWSTR wpath = 0;
+    hr = _sfdlg_win32_item_GetDisplayName(item, SIGDN_FILESYSPATH, &wpath);
+    _sfdlg_win32_item_Release(item);
+    if (FAILED(hr)) {
+        return SFDLG_ERROR_DIALOG_FAILED;
+    }
+    const size_t len = wcslen(wpath);
+    sfdlg_error_t err = SFDLG_ERROR_NONE;
+    if (len < (size_t)result_num) {
+        memcpy(result, wpath, (len + 1) * sizeof(wchar_t));
+    } else {
+        err = SFDLG_ERROR_PATH_TOO_LONG;
+    }
+    CoTaskMemFree(wpath);
+    return err;
+}
+
+_SOKOL_PRIVATE sfdlg_error_t _sfdlg_win32_thread_run_dialog(wchar_t* result, int result_num) {
+    SOKOL_ASSERT(result && (result_num > 1));
+    const CLSID* clsid = _sfdlg.win32.thread.save ? &_sfdlg_win32_clsid_file_save_dialog : &_sfdlg_win32_clsid_file_open_dialog;
+    IFileDialog* dlg = 0;
+    HRESULT hr = CoCreateInstance(_sfdlg_win32_refiid(*clsid),
+        NULL,
+        CLSCTX_INPROC_SERVER,
+        _sfdlg_win32_refiid(_sfdlg_win32_iid_file_dialog),
+        (void**)&dlg);
+    if (FAILED(hr)) {
+        return SFDLG_ERROR_DIALOG_FAILED;
+    }
+    SOKOL_ASSERT(dlg);
+    FILEOPENDIALOGOPTIONS opts = 0;
+    _sfdlg_win32_dlg_GetOptions(dlg, &opts);
+    opts |= FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_PATHMUSTEXIST;
+    opts |= _sfdlg.win32.thread.save ? FOS_OVERWRITEPROMPT : FOS_FILEMUSTEXIST;
+    _sfdlg_win32_dlg_SetOptions(dlg, opts);
+    if (_sfdlg.win32.thread.default_name[0]) {
+        _sfdlg_win32_dlg_SetFileName(dlg, _sfdlg.win32.thread.default_name);
+    }
+    if (_sfdlg.win32.thread.title[0]) {
+        _sfdlg_win32_dlg_SetTitle(dlg, _sfdlg.win32.thread.title);
+    }
+    if (_sfdlg.win32.thread.default_folder[0]) {
+        IShellItem* folder = 0;
+        hr = SHCreateItemFromParsingName(_sfdlg.win32.thread.default_folder,
+            NULL,
+            _sfdlg_win32_refiid(_sfdlg_win32_iid_shell_item),
+            (void*)&folder);
+        if (SUCCEEDED(hr)) {
+            _sfdlg_win32_dlg_SetFolder(dlg, folder);
+            _sfdlg_win32_item_Release(folder);
+        }
+    }
+    // blocks while dialog is closed
+    hr = _sfdlg_win32_dlg_Show(dlg, _sfdlg.win32.thread.parent_window);
+    sfdlg_error_t error = SFDLG_ERROR_NONE;
+    if (SUCCEEDED(hr)) {
+        error = _sfdlg_win32_thread_get_result(dlg, result, result_num);
+    } else if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
+        error = SFDLG_ERROR_CANCELLED;
+    } else {
+        error = SFDLG_ERROR_DIALOG_FAILED;
+    }
+    _sfdlg_win32_dlg_Release(dlg);
+    return error;
+}
+
+// on Windows, the dialog window runs in its own thread (because it is blocking)
+_SOKOL_PRIVATE DWORD WINAPI _sfdlg_win32_thread_func(LPVOID args) {
+    const uint32_t session = (uint32_t)(uintptr_t)args;
+    wchar_t result[SFDLG_MAX_PATH_LENGTH];
+    result[0] = 0;
+    // NOTE: CoInitializeEx on a thread doesn't collide with other threads
+    const HRESULT hr_init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    const sfdlg_error_t error = _sfdlg_win32_thread_run_dialog(result, SFDLG_MAX_PATH_LENGTH);
+    if (SUCCEEDED(hr_init)) {
+        CoUninitialize();
+    }
+    // make sure we're not writing into another session's data
+    // (after a shutdown+setup)
+    if (_sfdlg_current_session(session)) {
+        _sfdlg.win32.error = error;
+        SOKOL_ASSERT(sizeof(_sfdlg.win32.result) == sizeof(result));
+        memcpy(_sfdlg.win32.result, result, sizeof(result));
+    }
+}
+
 
 #endif // windows
 
