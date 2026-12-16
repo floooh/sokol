@@ -801,7 +801,7 @@ static inline void _sfdlg_win32_item_Release(IShellItem* self) {
 }
 
 _SOKOL_PRIVATE bool _sfdlg_win32_utf8_to_wide(const char* src, wchar_t* dst, int dst_num) {
-    if (0 != MultiByteToWideChar(CP_UTF8, 0, src, -1, dst, dst_num)) {
+    if (0 == MultiByteToWideChar(CP_UTF8, 0, src, -1, dst, dst_num)) {
         dst[0] = 0;
         return false;
     }
@@ -809,7 +809,7 @@ _SOKOL_PRIVATE bool _sfdlg_win32_utf8_to_wide(const char* src, wchar_t* dst, int
 }
 
 _SOKOL_PRIVATE bool _sfdlg_win32_wide_to_utf8(const wchar_t* src, char* dst, size_t dst_size) {
-    if (0 != WideCharToMultiByte(CP_UTF8, 0, src, -1, dst, (int)dst_size, NULL, NULL)) {
+    if (0 == WideCharToMultiByte(CP_UTF8, 0, src, -1, dst, (int)dst_size, NULL, NULL)) {
         dst[0] = 0;
         return false;
     }
