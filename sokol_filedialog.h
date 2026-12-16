@@ -990,6 +990,109 @@ _SOKOL_PRIVATE DWORD WINAPI _sfdlg_win32_thread_func(LPVOID args) {
         SOKOL_ASSERT(sizeof(_sfdlg.win32.result) == sizeof(result));
         memcpy(_sfdlg.win32.result, result, sizeof(result));
     }
+    return 0;
+}
+
+_SOKOL_PRIVATE sfdlg_error_t _sfdlg_win32_init_thread_args(const _sfdlg_show_params_t* params) {
+    _sfdlg.win32.thread.save = params->save;
+    _sfdlg.win32.thread.parent_window = (HWND)params->parent_window;
+    _sfdlg.win32.thread.title[0] = 0;
+    _sfdlg.win32.thread.default_folder[0] = 0;
+    _sfdlg.win32.thread.default_name[0] = 0;
+    if (params->title) {
+        if (!_sfdlg_win32_utf8_to_wide(params->title, _sfdlg.win32.thread.title, _SFDLG_MAX_TITLE_LENGTH)) {
+            _SFDLG_ERROR(WIN32_TITLE_TOO_LONG);
+            return SFDLG_ERROR_DIALOG_FAILED;
+        }
+    }
+    if (params->default_name) {
+        if (!_sfdlg_win32_utf8_to_wide(params->default_name, _sfdlg.win32.thread.default_name, SFDLG_MAX_PATH_LENGTH)) {
+            _SFDLG_ERROR(PATH_TOO_LONG);
+            return SFDLG_ERROR_PATH_TOO_LONG;
+        }
+    }
+    if (params->default_folder) {
+        if (!_sfdlg_win32_utf8_to_wide(params->default_folder, _sfdlg.win32.io_path, SFDLG_MAX_PATH_LENGTH)) {
+            _SFDLG_ERROR(PATH_TOO_LONG);
+            return SFDLG_ERROR_PATH_TOO_LONG;
+        }
+        // convert into absolute path with backslashes, this is needed for SHCreateItemFromParsingName func
+        const DWORD len = GetFullPathNameW(_sfdlg.win32.io_path, SFDLG_MAX_PATH_LENGTH, _sfdlg.win32.thread.default_folder, NULL);
+        if (0 == len) {
+            // invalid path, fall back to the dialog's default folder
+            _sfdlg.win32.thread.default_folder[0] = 0;
+        } else if (len >= SFDLG_MAX_PATH_LENGTH) {
+            _sfdlg.win32.thread.default_folder[0] = 0;
+            _SFDLG_ERROR(PATH_TOO_LONG);
+            return SFDLG_ERROR_PATH_TOO_LONG;
+        }
+    }
+    return SFDLG_ERROR_NONE;
+}
+
+_SOKOL_PRIVATE void _sfdlg_win32_setup(void) {
+    SOKOL_ASSERT(0 == _sfdlg.win32.thread.handle);
+}
+
+_SOKOL_PRIVATE void _sfdlg_win32_show(const _sfdlg_show_params_t* params) {
+    SOKOL_ASSERT(params);
+    SOKOL_ASSERT(0 == _sfdlg.win32.thread.handle);
+    const sfdlg_error_t err = _sfdlg_win32_init_thread_args(params);
+    if (err != SFDLG_ERROR_NONE) {
+        _sfdlg_dialog_done(err);
+        return;
+    }
+    _sfdlg.win32.error = SFDLG_ERROR_DIALOG_FAILED;
+    _sfdlg.win32.result[0] = 0;
+    _sfdlg.win32.thread.handle = CreateThread(NULL, 0, _sfdlg_win32_thread_func, (LPVOID)(uintptr_t)_sfdlg_session, 0, NULL);
+    if (0 == _sfdlg.win32.thread.handle) {
+        _SFDLG_ERROR(WIN32_CREATE_THREAD_FAILED);
+        _sfdlg_dialog_done(SFDLG_ERROR_DIALOG_FAILED);
+    }
+}
+
+_SOKOL_PRIVATE void _sfdlg_win32_poll(void) {
+    if (0 == _sfdlg.win32.thread.handle) {
+        return;
+    }
+    if (WaitForSingleObject(_sfdlg.win32.thread.handle, 0) != WAIT_OBJECT_0) {
+        return; // dialog is still open
+    }
+    // dialog thread has ended
+    CloseHandle(_sfdlg.win32.thread.handle);
+    _sfdlg.win32.thread.handle = 0;
+    if (!_sfdlg_dialog_open()) {
+        return;
+    }
+    if (_sfdlg.win32.error != SFDLG_ERROR_NONE) {
+        _sfdlg_dialog_done(_sfdlg.win32.error);
+        return;
+    }
+    if (!_sfdlg_win32_wide_to_utf8(_sfdlg.win32.result, _sfdlg.op.path, SFDLG_MAX_PATH_LENGTH)) {
+        _SFDLG_ERROR(PATH_TOO_LONG);
+        _sfdlg_dialog_done(SFDLG_ERROR_PATH_TOO_LONG);
+        return;
+    }
+    _sfdlg_dialog_done(SFDLG_ERROR_NONE);
+}
+
+_SOKOL_PRIVATE BOOL CALLBACK _sfdlg_win32_close_window(HWND hwnd, LPARAM lparam) {
+    _SOKOL_UNUSED(lparam);
+    PostMessage(hwnd, WM_CLOSE, 0, 0);
+    return TRUE;
+}
+
+_SOKOL_PRIVATE void _sfdlg_win32_shutdown(void) {
+    if (0 == _sfdlg.win32.thread.handle) {
+        return;
+    }
+    // dialog thread is still running, do a graceful shutdown by closing its window with a 2 second timeout
+    EnumThreadWindows(GetThreadId(_sfdlg.win32.thread.handle), _sfdlg_win32_close_window, 0);
+    if (WaitForSingleObject(_sfdlg.win32.thread.handle, 2000) != WAIT_OBJECT_0) {
+        _SFDLG_WARN(WIN32_SHUTDOWN_TIMEOUT);
+    }
+    CloseHandle(_sfdlg.win32.thread.handle);
+    _sfdlg.win32.thread.handle = 0;
 }
 
 
