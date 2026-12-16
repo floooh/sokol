@@ -15139,7 +15139,7 @@ _SOKOL_PRIVATE const void* _sapp_get_platform_window_handle(void) {
     #elif defined(_SAPP_IOS)
         return _sapp_ios_get_window();
     #elif defined(_SAPP_WIN32)
-        return _sapp_win32_get_window();
+        return _sapp_win32_get_hwnd();
     #elif defined(_SAPP_LINUX)
         return _sapp_x11_get_window();
     #elif defined(_SAPP_ANDROID)
