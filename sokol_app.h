@@ -312,6 +312,12 @@
         int sapp_sample_count(void)
             Return the MSAA sample count of the default framebuffer.
 
+        const void* sapp_get_platform_window_handle(void)
+            This is a common wrapper for getting a platform
+            specific window handle (which can then be plugged into some
+            other sokol headers). For details see sapp_macos_get_window()
+            etc...
+
         const void* sapp_metal_get_device(void)
         const void* sapp_metal_get_current_drawable(void)
         const void* sapp_metal_get_depth_stencil_texture(void)
