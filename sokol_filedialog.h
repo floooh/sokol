@@ -143,7 +143,7 @@ typedef struct sfdlg_load_desc_t {
     uint32_t quick_slot;        // quick slot index where the picked path will be stored
     const char* title;          // optional
     const char* default_folder; // optional, absolute or relative to the current directory (ignored on the web)
-    const void* parent_window;  // optional: NSWindow*, HWND or X11 Window (get with sapp_window_handle())
+    const void* parent_window;  // optional: NSWindow*, HWND or X11 Window (get with sapp_get_platform_window_handle())
     void (*callback)(const sfdlg_load_response_t* response);    // required
     void* user_data;            // optional
 } sfdlg_load_desc_t;
@@ -174,7 +174,7 @@ typedef struct sfdlg_save_desc_t {
     const char* title;          // optional
     const char* default_folder; // optional, absolute or relative to the current directory (ignored on the web), see FOLDERS
     const char* default_name;   // optional (web: the suggested or download name, default 'untitled')
-    const void* parent_window;  // optional: NSWindow*, HWND or X11 Window (get with sapp_window_handle())
+    const void* parent_window;  // optional: NSWindow*, HWND or X11 Window (get with sapp_get_platform_window_handle())
     sfdlg_range_t data;         // data to save, will be copied in sfdlg_save call
     void (*callback)(const sfdlg_save_response_t* response);    // optional
     void* user_data;            // optional user data
