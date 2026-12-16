@@ -801,13 +801,19 @@ static inline void _sfdlg_win32_item_Release(IShellItem* self) {
 }
 
 _SOKOL_PRIVATE bool _sfdlg_win32_utf8_to_wide(const char* src, wchar_t* dst, int dst_num) {
-    dst[0] = 0;
-    return 0 != MultiByteToWideChar(CP_UTF8, 0, src, -1, dst, dst_num);
+    if (0 != MultiByteToWideChar(CP_UTF8, 0, src, -1, dst, dst_num)) {
+        dst[0] = 0;
+        return false;
+    }
+    return true;
 }
 
 _SOKOL_PRIVATE bool _sfdlg_win32_wide_to_utf8(const wchar_t* src, char* dst, size_t dst_size) {
-    dst[0] = 0;
-    return 0 != WideCharToMultiByte(CP_UTF8, 0, src, -1, dst, (int)dst_size, NULL, NULL);
+    if (0 != WideCharToMultiByte(CP_UTF8, 0, src, -1, dst, (int)dst_size, NULL, NULL)) {
+        dst[0] = 0;
+        return false;
+    }
+    return true;
 }
 
 _SOKOL_PRIVATE sfdlg_error_t _sfdlg_win32_open_error(sfdlg_error_t other) {
@@ -825,9 +831,9 @@ _SOKOL_PRIVATE sfdlg_error_t _sfdlg_win32_read_file(HANDLE h, sfdlg_range_t* out
     }
     *out_data = _sfdlg_malloc_range_with_terminating_zero((size_t)size.QuadPart);
     uint8_t* dst = (uint8_t*)out_data->ptr;
-    DWORD remaining = (DWORD)out_data->size;
+    size_t remaining = out_data->size;
     while (remaining > 0) {
-        const DWORD chunk_size = (remaining > _SFDLG_IO_CHUNK_SIZE) ? _SFDLG_IO_CHUNK_SIZE : remaining;
+        const DWORD chunk_size = (DWORD)((remaining > _SFDLG_IO_CHUNK_SIZE) ? _SFDLG_IO_CHUNK_SIZE : remaining);
         DWORD bytes_read = 0;
         if (!ReadFile(h, dst, chunk_size, &bytes_read, NULL)) {
             return SFDLG_ERROR_READ_FAILED;
@@ -863,9 +869,9 @@ _SOKOL_PRIVATE sfdlg_error_t _sfdlg_win32_load(const char* path, sfdlg_range_t* 
 
 _SOKOL_PRIVATE sfdlg_error_t _sfdlg_win32_write_file(HANDLE h, sfdlg_range_t data) {
     const uint8_t* src = (const uint8_t*)data.ptr;
-    DWORD remaining = (DWORD)data.size;
+    size_t remaining = data.size;
     while (remaining > 0) {
-        const DWORD chunk_size = (remaining > _SFDLG_IO_CHUNK_SIZE) ? _SFDLG_IO_CHUNK_SIZE : remaining;
+        const DWORD chunk_size = (DWORD)((remaining > _SFDLG_IO_CHUNK_SIZE) ? _SFDLG_IO_CHUNK_SIZE : remaining);
         DWORD bytes_written = 0;
         if (!WriteFile(h, src, chunk_size, &bytes_written, NULL)) {
             return SFDLG_ERROR_WRITE_FAILED;
@@ -952,13 +958,13 @@ _SOKOL_PRIVATE sfdlg_error_t _sfdlg_win32_thread_run_dialog(wchar_t* result, int
         hr = SHCreateItemFromParsingName(_sfdlg.win32.thread.default_folder,
             NULL,
             _sfdlg_win32_refiid(_sfdlg_win32_iid_shell_item),
-            (void*)&folder);
+            (void**)&folder);
         if (SUCCEEDED(hr)) {
             _sfdlg_win32_dlg_SetFolder(dlg, folder);
             _sfdlg_win32_item_Release(folder);
         }
     }
-    // blocks while dialog is closed
+    // blocks until dialog is closed
     hr = _sfdlg_win32_dlg_Show(dlg, _sfdlg.win32.thread.parent_window);
     sfdlg_error_t error = SFDLG_ERROR_NONE;
     if (SUCCEEDED(hr)) {
@@ -1445,7 +1451,7 @@ _SOKOL_PRIVATE sfdlg_error_t _sfdlg_posix_save(const char* path, sfdlg_range_t d
         const uint8_t* src = (const uint8_t*)data.ptr;
         size_t remaining = data.size;
         while (remaining > 0) {
-            const size_t chunk_size = (remaining > _SFDLG_IO_CHUNK_SIZE) ? _SFSLG_IO_CHUNK_SIZE : remaining;
+            const size_t chunk_size = (remaining > _SFDLG_IO_CHUNK_SIZE) ? _SFDLG_IO_CHUNK_SIZE : remaining;
             const ssize_t bytes_written = write(fd, src, chunk_size);
             if (bytes_written <= 0) {
                 err = SFDLG_ERROR_WRITE_FAILED;
