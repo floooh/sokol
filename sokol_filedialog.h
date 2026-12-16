@@ -977,14 +977,12 @@ _SOKOL_PRIVATE DWORD WINAPI _sfdlg_win32_thread_func(LPVOID args) {
     const uint32_t session = (uint32_t)(uintptr_t)args;
     wchar_t result[SFDLG_MAX_PATH_LENGTH];
     result[0] = 0;
-    // NOTE: CoInitializeEx on a thread doesn't collide with other threads
-    const HRESULT hr_init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    const sfdlg_error_t error = _sfdlg_win32_thread_run_dialog(result, SFDLG_MAX_PATH_LENGTH);
-    if (SUCCEEDED(hr_init)) {
+    sfdlg_error_t error = SFDLG_ERROR_DIALOG_FAILED;
+    if (SUCCEEDED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) {
+        error = _sfdlg_win32_thread_run_dialog(result, SFDLG_MAX_PATH_LENGTH);
         CoUninitialize();
     }
-    // make sure we're not writing into another session's data
-    // (after a shutdown+setup)
+    // make sure we're not writing into another session's data (after a shutdown+setup)
     if (_sfdlg_current_session(session)) {
         _sfdlg.win32.error = error;
         SOKOL_ASSERT(sizeof(_sfdlg.win32.result) == sizeof(result));
