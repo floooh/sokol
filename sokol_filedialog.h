@@ -1381,7 +1381,6 @@ _SOKOL_PRIVATE void _sfdlg_linux_poll(void) {
     char path_buf[SFDLG_MAX_PATH_LENGTH + 8];
     _sfdlg_linux_read_output(path_buf, sizeof(path_buf));
     close(_sfdlg.lnx.fd);
-    _sfdlg.lnx.fd = 0;
     _sfdlg.lnx.active = false;
     _sfdlg_linux_dialog_done(_sfdlg_linux_exit_code(res, status, path_buf), path_buf);
 }
@@ -1400,7 +1399,6 @@ _SOKOL_PRIVATE void _sfdlg_linux_shutdown(void) {
         nanosleep(&ts, 0);
     }
     close(_sfdlg.lnx.fd);
-    _sfdlg.lnx.fd = 0;
     _sfdlg.lnx.active = false;
 }
 #endif // linux
