@@ -1391,7 +1391,7 @@ _SOKOL_PRIVATE void _sfdlg_linux_shutdown(void) {
         return;
     }
     // dialog still open, terminate the dialog process with a 1 second timeout
-    kill(_sfdlg.lnx.pid, SIGTERM);
+    kill(_sfdlg.lnx.pid, SIGKILL);
     for (int i = 0; i < 100; i++) {
         if (waitpid(_sfdlg.lnx.pid, 0, WNOHANG) != 0) {
             break;
