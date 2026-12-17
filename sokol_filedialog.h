@@ -419,16 +419,10 @@ typedef struct {
 #if defined(_SFDLG_LINUX)
 #define _SFDLG_LINUX_MAX_ARGS (32)
 typedef struct {
-    bool active;            // dialog process is running
+    bool active;    // dialog process is running
     pid_t pid;
-    // dialog process stdout
-    struct {
-        int fd;
-        bool overflow;
-        size_t len;
-        char buf[SFDLG_MAX_PATH_LENGTH + 1];    // +1 for newline
-    } out;
-    char args_buf[3 * SFDLG_MAX_PATH_LENGTH];
+    int fd;         // dialog process stdout pipe handle
+    char args[3 * SFDLG_MAX_PATH_LENGTH];
     const char* argv[_SFDLG_LINUX_MAX_ARGS + 1];
 } _sfdlg_linux_t;
 #endif
@@ -1121,21 +1115,227 @@ _SOKOL_PRIVATE void _sfdlg_win32_shutdown(void) {
 // >>linux
 #if defined(_SFDLG_LINUX)
 
-_SOKOL_PRIVATE bool _sfdlg_linux_spawn(const _sfdlg_show_params_t* params, bool kde) {
-    return false;
+// a cmdline args builder helper
+typedef struct {
+    size_t pos;
+    int argc;
+    bool overflow;
+} _sfdlg_linux_argv_t;
+
+_SOKOL_PRIVATE void _sfdlg_linux_argv_putc(_sfdlg_linux_argv_t* a, char c) {
+    if (a->pos < sizeof(_sfdlg.lnx.args)) {
+        _sfdlg.lnx.args[a->pos++] = c;
+    } else {
+        a->overflow = true;
+    }
 }
 
-_SOKOL_PRIVATE void _sfdlg_linux_read_output(void) {
-    // FIXME
+_SOKOL_PRIVATE void _sfdlg_linux_argv_puts(_sfdlg_linux_argv_t* a, const char* str) {
+    while (*str) {
+        _sfdlg_linux_argv_putc(a, *str++);
+    }
 }
 
-_SOKOL_PRIVATE int _sfdlg_linux_exit_code(pid_t pid, int status) {
-    // FIXME
-    return 0;
+// unsigned integer as hex (used for the window id cmdline param)
+_SOKOL_PRIVATE void _sfdlg_linux_argv_putux(_sfdlg_linux_argv_t* a, uint64_t val) {
+    char digits[16];
+    int num = 0;
+    do {
+        digits[num++] = "0123456789abcdef"[val & 0xF];
+        val >>= 4;
+    } while (val > 0);
+    while (num > 0) {
+        _sfdlg_linux_argv_putc(a, digits[--num]);
+    }
 }
 
-_SOKOL_PRIVATE void _sfdlg_linux_dialog_done(int exit_code) {
-    // FIXME
+_SOKOL_PRIVATE void _sfdlg_linux_argv_begin(_sfdlg_linux_argv_t* a) {
+    if (a->argc < _SFDLG_LINUX_MAX_ARGS) {
+        _sfdlg.lnx.argv[a->argc++] = &_sfdlg.lnx.args[a->pos];
+    } else {
+        a->overflow = true;
+    }
+}
+
+_SOKOL_PRIVATE void _sfdlg_linux_argv_end(_sfdlg_linux_argv_t* a) {
+    _sfdlg_linux_argv_putc(a, 0);
+}
+
+_SOKOL_PRIVATE void _sfdlg_linux_argv_arg(_sfdlg_linux_argv_t* a, const char* str) {
+    _sfdlg_linux_argv_begin(a);
+    _sfdlg_linux_argv_puts(a, str);
+    _sfdlg_linux_argv_end(a);
+}
+
+// kdialog and zenity don't remember the last used folder (like on macos or windows),
+// instead use the last file loaded or saved with this quickslot
+_SOKOL_PRIVATE const char* _sfdlg_linux_last_path(const _sfdlg_show_params_t* params) {
+    const bool has_folder = params->default_folder && params->default_folder[0];
+    const uint32_t slot = _sfdlg.op.quick_slot;
+    if (has_folder || (slot >= SFDLG_NUM_QUICKSLOTS)) {
+        return 0;
+    }
+    const char* path = _sfdlg.quick_slots[slot].path;
+    return (path[0] == '/') ? path : 0;
+}
+
+// put the absolute start path for kdialog or zenity into the argv builder
+_SOKOL_PRIVATE void _sfdlg_linux_argv_put_start_path(_sfdlg_linux_argv_t* a, const _sfdlg_show_params_t* params) {
+    SOKOL_ASSERT(a && params);
+    const char* last_path = _sfdlg_linux_last_path(params);
+    if (last_path) {
+        // folder of last file including trailing slash
+        const char* last_slash = strrchr(last_path, '/');
+        for (const char* p = last_path; p <= last_slash; p++) {
+            _sfdlg_linux_argv_putc(a, *p);
+        }
+    } else {
+        const char* folder = params->default_folder ? params->default_folder : "";
+        if (folder[0] != '/') {
+            // relative or no folder: relative to the current directory
+            char cwd[SFDLG_MAX_PATH_LENGTH];
+            if (getcwd(cwd, sizeof(cwd))) {
+                _sfdlg_linux_argv_puts(a, cwd);
+                if (cwd[strlen(cwd) - 1] != '/') {
+                    _sfdlg_linux_argv_putc(a, '/');
+                }
+            }
+        }
+        const size_t len = strlen(folder);
+        if (len > 0) {
+            _sfdlg_linux_argv_puts(a, folder);
+            if (folder[len - 1] != '/') {
+                _sfdlg_linux_argv_putc(a, '/');
+            }
+        }
+    }
+    if (params->save && params->default_name) {
+        _sfdlg_linux_argv_puts(a, params->default_name);
+    }
+}
+
+// build the zenity cmdline args
+// zenity --file-selection [--save --confirm-overwrite] [--title=TITLE] [--filename=START] [--modal --attach=0xXID]
+_SOKOL_PRIVATE void _sfdlg_linux_zenity_args(_sfdlg_linux_argv_t* a, const _sfdlg_show_params_t* params) {
+    _sfdlg_linux_argv_arg(a, "zenity");
+    _sfdlg_linux_argv_arg(a, "--file-selection");
+    if (params->save) {
+        _sfdlg_linux_argv_arg(a, "--save");
+        // NOTE: deprecated in zentity 4
+        _sfdlg_linux_argv_arg(a, "--confirm-overwrite");
+    }
+    if (params->title) {
+        _sfdlg_linux_argv_begin(a);
+        _sfdlg_linux_argv_puts(a, "--filename=");
+        _sfdlg_linux_argv_put_start_path(a, params);
+        _sfdlg_linux_argv_end(a);
+    }
+    if (params->parent_window) {
+        // NOTE: --attach needs zenity 3.6 and is a deprecated no-op in zenity 4
+        _sfdlg_linux_argv_arg(a, "--modal");
+        _sfdlg_linux_argv_begin(a);
+        _sfdlg_linux_argv_puts(a, "--attach=0x");
+        _sfdlg_linux_argv_putux(a, (uint64_t)(uintptr_t)params->parent_window);
+        _sfdlg_linux_argv_end(a);
+    }
+}
+
+// build the kdialog cmdline args
+// kdialog [--title TITLE] [--attach XID] --getopenfilename|--getsavefilename START
+_SOKOL_PRIVATE void _sfdlg_linux_kdialog_args(_sfdlg_linux_argv_t* a, const _sfdlg_show_params_t* params) {
+    _sfdlg_linux_argv_arg(a, "kdialog");
+    if (params->title) {
+        _sfdlg_linux_argv_arg(a, "--title");
+        _sfdlg_linux_argv_arg(a, params->title);
+    }
+    if (params->parent_window) {
+        _sfdlg_linux_argv_arg(a, "--attach");
+        _sfdlg_linux_argv_begin(a);
+        _sfdlg_linux_argv_puts(a, "0x");
+        _sfdlg_linux_argv_putux(a, (uint64_t)(uintptr_t)params->parent_window);
+        _sfdlg_linux_argv_end(a);
+    }
+    _sfdlg_linux_argv_arg(a, params->save ? "--getsavefilename" : "--getopenfilename");
+    _sfdlg_linux_argv_begin(a);
+    _sfdlg_linux_argv_put_start_path(a, params);
+    _sfdlg_linux_argv_end(a);
+}
+
+_SOKOL_PRIVATE bool _sfdlg_linux_build_argv(const _sfdlg_show_params_t* params, bool kdialog) {
+    _sfdlg_linux_argv_t argv;
+    _sfdlg_clear(&argv, sizeof(argv));
+    if (kdialog) {
+        _sfdlg_linux_kdialog_args(&argv, params);
+    } else {
+        _sfdlg_linux_zenity_args(&argv, params);
+    }
+    _sfdlg.lnx.argv[argv.argc] = 0;
+    return !argv.overflow;
+}
+
+// start kdialog or zenity process with stdout redirected into a pipe
+_SOKOL_PRIVATE bool _sfdlg_linux_spawn(const _sfdlg_show_params_t* params, bool kdialog) {
+    if (!_sfdlg_linux_build_argv(params, kdialog)) {
+        _SFDLG_ERROR(LINUX_ARGS_TOO_LONG);
+        _sfdlg_dialog_done(SFDLG_ERROR_DIALOG_FAILED);
+        return true;    // not a bug
+    }
+    int fds[2];
+    if (0 != pipe(fds)) {
+        _sfdlg_dialog_done(SFDLG_ERROR_DIALOG_FAILED);
+        return true;    // not a bug
+    }
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
+    posix_spawn_file_actions_addclose(&actions, fds[0]);
+    posix_spawn_file_actions_addclose(&actions, fds[1]);
+    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+    pid_t pid = 0;
+    const int res = posix_spawnp(&pid, _sfdlg.lnx.argv[0], &actions, 0, (char* const*)_sfdlg.lnx.argv, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    close(fds[1]);
+    if (res != 0) {
+        close(fds[0]);
+        return false;
+    }
+    // set stdout pipe to non-blocking
+    fcntl(fds[0], F_SETFL, fcntl(fds[0], F_GETFL) | O_NONBLOCK);
+    _sfdlg.lnx.active = true;
+    _sfdlg.lnx.pid = pid;
+    _sfdlg.lnx.fd = fds[0];
+    return true;
+}
+
+_SOKOL_PRIVATE void _sfdlg_linux_read_output(char* buf, size_t buf_size) {
+    const ssize_t num_bytes = read(_sfdlg.lnx.fd, buf, buf_size - 1);
+    size_t len = (num_bytes > 0) ? (size_t)num_bytes : 0;
+    // remove trailing newline
+    while ((len > 0) && ((buf[len - 1] == '\n') || (buf[len -1] == '\r'))) {
+        len -= 1;
+    }
+    buf[len] = 0;
+}
+
+_SOKOL_PRIVATE int _sfdlg_linux_exit_code(pid_t waitpid_result, int status, const char* path) {
+    SOKOL_ASSERT(path);
+    if (waitpid_result == _sfdlg.lnx.pid) {
+        return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    }
+    return path[0] ? 0 : 1;
+}
+
+_SOKOL_PRIVATE void _sfdlg_linux_dialog_done(int exit_code, const char* path) {
+    SOKOL_ASSERT(path);
+    SOKOL_ASSERT(_sfdlg_dialog_open());
+    if (exit_code == 1) {
+        _sfdlg_dialog_done(SFDLG_ERROR_CANCELLED);
+    } else if ((exit_code != 0) || (path[0] == 0)) {
+        _sfdlg_dialog_done(SFDLG_ERROR_DIALOG_FAILED);
+    } else {
+        // path-too-long detection happens in _sfdlg_dialog_done_path()
+        _sfdlg_dialog_done_path(path);
+    }
 }
 
 _SOKOL_PRIVATE void _sfdlg_linux_setup(void) {
@@ -1164,19 +1364,19 @@ _SOKOL_PRIVATE void _sfdlg_linux_poll(void) {
     if (!_sfdlg.lnx.active) {
         return;
     }
-    _sfdlg_linux_read_output();
     int status = 0;
     const pid_t res = waitpid(_sfdlg.lnx.pid, &status, WNOHANG);
     if (res == 0) {
         // dialog still open
         return;
     }
-    // dialog process has ended, read rest of its stdout and close
-    _sfdlg_linux_read_output();
-    close(_sfdlg.lnx.out.fd);
-    _sfdlg.lnx.out.fd = 0;
+    // extra room for newline and detecting 'path too long'
+    char path_buf[SFDLG_MAX_PATH_LENGTH + 8];
+    _sfdlg_linux_read_output(path_buf, sizeof(path_buf));
+    close(_sfdlg.lnx.fd);
+    _sfdlg.lnx.fd = 0;
     _sfdlg.lnx.active = false;
-    _sfdlg_linux_dialog_done(_sfdlg_linux_exit_code(res, status));
+    _sfdlg_linux_dialog_done(_sfdlg_linux_exit_code(res, status, path_buf), path_buf);
 }
 
 _SOKOL_PRIVATE void _sfdlg_linux_shutdown(void) {
@@ -1192,8 +1392,8 @@ _SOKOL_PRIVATE void _sfdlg_linux_shutdown(void) {
         const struct timespec ts = { 0, 10 * 1000 * 1000 };
         nanosleep(&ts, 0);
     }
-    close(_sfdlg.lnx.out.fd);
-    _sfdlg.lnx.out.fd = 0;
+    close(_sfdlg.lnx.fd);
+    _sfdlg.lnx.fd = 0;
     _sfdlg.lnx.active = false;
 }
 #endif // linux
@@ -1802,6 +2002,7 @@ SOKOL_API_IMPL bool sfdlg_save(const sfdlg_save_desc_t* desc) {
     _sfdlg.op.quick_slot = desc->quick_slot;
     if (desc->quick_save && _sfdlg_quick_valid(desc->quick_slot) && _sfdlg_quick_begin(desc->quick_slot)) {
         // quick-save without save dialog
+        // NOTE: the actual save-operation happens in sfdlg_dowork()!
         _sfdlg_dialog_done(SFDLG_ERROR_NONE);
     } else {
         // regular save, show save dialog
