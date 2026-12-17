@@ -108,14 +108,15 @@ typedef struct sfdlg_range_t {
 */
 typedef enum sfdlg_error_t {
     SFDLG_ERROR_NONE = 0,
-    SFDLG_ERROR_CANCELLED = 1,               // the user cancelled the dialog (or during sfdlg_shutdown() while dialog is open)
-    SFDLG_ERROR_NOT_SUPPORTED = 2,           // no file dialog supported on this platform
-    SFDLG_ERROR_NO_USER_ACTIVATION = 3,      // web load: not called from or "near" an input event
-    SFDLG_ERROR_DIALOG_FAILED = 4,           // the dialog could not be shown (see log)
-    SFDLG_ERROR_PATH_TOO_LONG = 5,           // see SFDLG_MAX_PATH_LENGTH
-    SFDLG_ERROR_FILE_NOT_FOUND = 6,          // load: the selected file doesn't exist
-    SFDLG_ERROR_READ_FAILED = 7,             // load: no access, not a regular file (FIFO, device), read error
-    SFDLG_ERROR_WRITE_FAILED = 8,            // save: can't create or write the file, not a regular file
+    SFDLG_ERROR_CANCELLED,                  // the user cancelled the dialog (or during sfdlg_shutdown() while dialog is open)
+    SFDLG_ERROR_NOT_SUPPORTED,              // no file dialog supported on this platform
+    SFDLG_ERROR_NO_USER_ACTIVATION,         // web load: not called from or "near" an input event
+    SFDLG_ERROR_DIALOG_FAILED,              // the dialog could not be shown (see log)
+    SFDLG_ERROR_PATH_TOO_LONG,              // see SFDLG_MAX_PATH_LENGTH
+    SFDLG_ERROR_FILE_NOT_FOUND,             // load: the selected file doesn't exist
+    SFDLG_ERROR_READ_FAILED,                // load: no access, not a regular file (FIFO, device), read error
+    SFDLG_ERROR_WRITE_FAILED,               // save: can't create or write the file, not a regular file
+    SFDLG_ERROR_FILE_TOO_BIG,               // load: file size exceeds sfdlg_load_desc_t.max_size
     _SFDLG_ERROR_FORCE_U32 = 0x7FFFFFFF
 } sfdlg_error_t;
 
@@ -141,6 +142,7 @@ typedef struct sfdlg_load_response_t {
 */
 typedef struct sfdlg_load_desc_t {
     uint32_t quick_slot;        // quick slot index where the picked path will be stored
+    size_t max_size;            // max accepted file size (otherwise SFDLG_ERROR_FILE_TOO_BIG), default: 64 MB
     const char* title;          // optional
     const char* default_folder; // optional, absolute or relative to the current directory (ignored on the web)
     const void* parent_window;  // optional: NSWindow*, HWND or X11 Window (get with sapp_get_platform_window_handle())
@@ -284,6 +286,7 @@ inline bool sfdlg_save(const sfdlg_save_desc_t& desc) { return sfdlg_save(&desc)
 #define _SFDLG_MAX_TITLE_LENGTH (256)
 #define _SFDLG_INIT_TAG (0xABCD5678)
 #define _SFDLG_IO_CHUNK_SIZE (0x40000000)  // 1 GB
+#define _SFDLG_DEFAULT_MAX_SIZE (64 * 1024 * 1024)   // 64 MB
 
 #ifndef SOKOL_API_IMPL
     #define SOKOL_API_IMPL
@@ -387,6 +390,8 @@ inline bool sfdlg_save(const sfdlg_save_desc_t& desc) { return sfdlg_save(&desc)
     #define _SFDLG_CLEAR_ARC_STRUCT(type, item) { _sfdlg_clear(&item, sizeof(item)); }
 #endif
 
+#define _sfdlg_def(val, def) (((val) == 0) ? (def) : (val))
+
 // >>structs
 #if defined(_SFDLG_MACOS)
 typedef struct {
@@ -440,6 +445,7 @@ typedef struct {
     bool io_done;           // web: async load/save finished
     uint64_t file_size;     // web: file size from the open dialog
     uint32_t quick_slot;
+    size_t max_size;        // load: max accepted file size
     sfdlg_error_t error;
     sfdlg_range_t buffer;   // loaded data, or snapshot of data to save
     void (*load_callback)(const sfdlg_load_response_t*);
@@ -593,6 +599,11 @@ _SOKOL_PRIVATE void _sfdlg_bump_session(void) {
     if (_sfdlg_session == 0) {
         _sfdlg_session = 1;
     }
+}
+
+_SOKOL_PRIVATE bool _sfdlg_file_too_big(uint64_t file_size) {
+    // NOTE on the SIZE_MAX thing: size_t is 32 bits on wasm32, can't handle files >= 4 GB
+    return (file_size > (uint64_t)_sfdlg.op.max_size) || (file_size >= (uint64_t)SIZE_MAX);
 }
 
 _SOKOL_PRIVATE bool _sfdlg_dialog_open(void) {
@@ -835,6 +846,9 @@ _SOKOL_PRIVATE sfdlg_error_t _sfdlg_win32_read_file(HANDLE h, sfdlg_range_t* out
     LARGE_INTEGER size;
     if (!GetFileSizeEx(h, &size)) {
         return SFDLG_ERROR_READ_FAILED;
+    }
+    if (_sfdlg_file_too_big((uint64_t)size.QuadPart)) {
+        return SFDLG_ERROR_FILE_TOO_BIG;
     }
     *out_data = _sfdlg_malloc_range_with_terminating_zero((size_t)size.QuadPart);
     uint8_t* dst = (uint8_t*)out_data->ptr;
@@ -1666,9 +1680,8 @@ _SOKOL_PRIVATE void _sfdlg_emsc_poll(void) {
 _SOKOL_PRIVATE void _sfdlg_emsc_load(void) {
     SOKOL_ASSERT(!_sfdlg.op.buffer.ptr && (_sfdlg.op.buffer.size == 0));
     _sfdlg.op.io_pending = true;
-    // size_t is 32 bits on wasm32, can't handle files >= 4 GB
-    if (_sfdlg.op.file_size >= (uint64_t)SIZE_MAX) {
-        _sfdlg_emsc_io_done(_sfdlg_session, SFDLG_ERROR_READ_FAILED);
+    if (_sfdlg_file_too_big(_sfdlg.op.file_size)) {
+        _sfdlg_emsc_io_done(_sfdlg_session, SFDLG_ERROR_FILE_TOO_BIG);
         return;
     }
     _sfdlg.op.buffer = _sfdlg_malloc_range_with_terminating_zero((size_t)_sfdlg.op.file_size);
@@ -1726,6 +1739,9 @@ _SOKOL_PRIVATE sfdlg_error_t _sfdlg_posix_load(const char* path, sfdlg_range_t* 
     }
     if (!S_ISREG(st.st_mode)) {
         return SFDLG_ERROR_READ_FAILED;
+    }
+    if (_sfdlg_file_too_big((uint64_t)st.st_size)) {
+        return SFDLG_ERROR_FILE_TOO_BIG;
     }
     const int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
@@ -1975,6 +1991,7 @@ SOKOL_API_IMPL bool sfdlg_load(const sfdlg_load_desc_t* desc) {
         return false;
     }
     SOKOL_ASSERT((_sfdlg.op.buffer.ptr == 0) && (_sfdlg.op.buffer.size == 0));
+    _sfdlg.op.max_size = _sfdlg_def(desc->max_size, _SFDLG_DEFAULT_MAX_SIZE);
     _sfdlg.op.load_callback = desc->callback;
     _sfdlg.op.user_data = desc->user_data;
     _sfdlg.op.quick_slot = desc->quick_slot;
