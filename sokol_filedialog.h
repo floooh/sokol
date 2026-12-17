@@ -363,15 +363,10 @@ inline bool sfdlg_save(const sfdlg_save_desc_t& desc) { return sfdlg_save(&desc)
 #endif
 #if defined(_SFDLG_LINUX)
     #include <time.h>
-    #include <stdlib.h>
     #include <spawn.h>
-    #include <fcntl.h>
-    #include <unistd.h>
     #include <signal.h>
-    #include <errno.h>
-    #include <sys/types.h>
     #include <sys/wait.h>
-    extern char** environ;
+    extern char** environ;  // used for KDE vs others detection (whether kdialog or zenity is used)
 #endif
 
 #if defined(_SFDLG_MACOS)
