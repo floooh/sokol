@@ -366,7 +366,7 @@ inline bool sfdlg_save(const sfdlg_save_desc_t& desc) { return sfdlg_save(&desc)
     #include <spawn.h>
     #include <signal.h>
     #include <sys/wait.h>
-    extern char** environ;  // used for KDE vs others detection (whether kdialog or zenity is used)
+    extern char** environ;  // needed for posix_spawnp()
 #endif
 
 #if defined(_SFDLG_MACOS)
