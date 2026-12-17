@@ -1226,6 +1226,13 @@ _SOKOL_PRIVATE void _sfdlg_linux_zenity_args(_sfdlg_linux_argv_t* a, const _sfdl
     }
     if (params->title) {
         _sfdlg_linux_argv_begin(a);
+        _sfdlg_linux_argv_puts(a, "--title=");
+        _sfdlg_linux_argv_puts(a, params->title);
+        _sfdlg_linux_argv_end(a);
+    }
+    const bool has_name = params->save && params->default_name;
+    if (params->default_folder || has_name || _sfdlg_linux_last_path(params)) {
+        _sfdlg_linux_argv_begin(a);
         _sfdlg_linux_argv_puts(a, "--filename=");
         _sfdlg_linux_argv_put_start_path(a, params);
         _sfdlg_linux_argv_end(a);
