@@ -416,6 +416,23 @@ typedef struct {
 } _sfdlg_win32_t;
 #endif
 
+#if defined(_SFDLG_LINUX)
+#define _SFDLG_LINUX_MAX_ARGS (32)
+typedef struct {
+    bool active;            // dialog process is running
+    pid_t pid;
+    // dialog process stdout
+    struct {
+        int fd;
+        bool overflow;
+        size_t len;
+        char buf[SFDLG_MAX_PATH_LENGTH + 1];    // +1 for newline
+    } out;
+    char args_buf[3 * SFDLG_MAX_PATH_LENGTH];
+    const char* argv[_SFDLG_LINUX_MAX_ARGS + 1];
+} _sfdlg_linux_t;
+#endif
+
 // dialog parameters
 typedef struct {
     bool save;
@@ -450,9 +467,10 @@ typedef struct {
     _sfdlg_op_t op;
     #if defined(_SFDLG_MACOS)
     _sfdlg_macos_t macos;
-    #endif
-    #if defined(_SFDLG_WINDOWS)
+    #elif defined(_SFDLG_WINDOWS)
     _sfdlg_win32_t win32;
+    #elif defined(_SFDLG_LINUX)
+    _sfdlg_linux_t lnx;     // 'linux' is a reserved macro
     #endif
     #if !defined(_SFDLG_EMSCRIPTEN)
     struct {
@@ -1098,9 +1116,87 @@ _SOKOL_PRIVATE void _sfdlg_win32_shutdown(void) {
     CloseHandle(_sfdlg.win32.thread.handle);
     _sfdlg.win32.thread.handle = 0;
 }
-
-
 #endif // windows
+
+// >>linux
+#if defined(_SFDLG_LINUX)
+
+_SOKOL_PRIVATE bool _sfdlg_linux_spawn(const _sfdlg_show_params_t* params, bool kde) {
+    return false;
+}
+
+_SOKOL_PRIVATE void _sfdlg_linux_read_output(void) {
+    // FIXME
+}
+
+_SOKOL_PRIVATE int _sfdlg_linux_exit_code(pid_t pid, int status) {
+    // FIXME
+    return 0;
+}
+
+_SOKOL_PRIVATE void _sfdlg_linux_dialog_done(int exit_code) {
+    // FIXME
+}
+
+_SOKOL_PRIVATE void _sfdlg_linux_setup(void) {
+    SOKOL_ASSERT(!_sfdlg.lnx.active);
+}
+
+_SOKOL_PRIVATE void _sfdlg_linux_show(const _sfdlg_show_params_t* params) {
+    SOKOL_ASSERT(params);
+    SOKOL_ASSERT(!_sfdlg.lnx.active);
+    // prefer kdialog on KDE and zenity everywhere else
+    const char* desktop = getenv("XDG_CURRENT_DESKTOP");
+    const bool kde = desktop && (0 != strstr(desktop, "KDE"));
+    if (_sfdlg_linux_spawn(params, kde)) {
+        return;
+    }
+    // didn't work fallback to the other option
+    if (_sfdlg_linux_spawn(params, !kde)) {
+        return;
+    }
+    // neither kdialog nor zenity worked
+    _SFDLG_ERROR(LINUX_NO_DIALOG_TOOL);
+    _sfdlg_dialog_done(SFDLG_ERROR_NOT_SUPPORTED);
+}
+
+_SOKOL_PRIVATE void _sfdlg_linux_poll(void) {
+    if (!_sfdlg.lnx.active) {
+        return;
+    }
+    _sfdlg_linux_read_output();
+    int status = 0;
+    const pid_t res = waitpid(_sfdlg.lnx.pid, &status, WNOHANG);
+    if (res == 0) {
+        // dialog still open
+        return;
+    }
+    // dialog process has ended, read rest of its stdout and close
+    _sfdlg_linux_read_output();
+    close(_sfdlg.lnx.out.fd);
+    _sfdlg.lnx.out.fd = 0;
+    _sfdlg.lnx.active = false;
+    _sfdlg_linux_dialog_done(_sfdlg_linux_exit_code(res, status));
+}
+
+_SOKOL_PRIVATE void _sfdlg_linux_shutdown(void) {
+    if (!_sfdlg.lnx.active) {
+        return;
+    }
+    // dialog still open, terminate the dialog process with a 1 second timeout
+    kill(_sfdlg.lnx.pid, SIGTERM);
+    for (int i = 0; i < 100; i++) {
+        if (waitpid(_sfdlg.lnx.pid, 0, WNOHANG) != 0) {
+            break;
+        }
+        const struct timespec ts = { 0, 10 * 1000 * 1000 };
+        nanosleep(&ts, 0);
+    }
+    close(_sfdlg.lnx.out.fd);
+    _sfdlg.lnx.out.fd = 0;
+    _sfdlg.lnx.active = false;
+}
+#endif // linux
 
 // >>emscripten
 #if defined(_SFDLG_EMSCRIPTEN)
