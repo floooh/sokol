@@ -137,10 +137,18 @@
                 UI state while using your own filesystem wrapper functions (in this
                 case keep simgui_desc.ini_filename zero)
 
+            float touch_extra_padding
+                Assigned to ImGuiStyle.TouchExtraPadding when touch input is detected,
+                and unless .disable_touch_extra_padding is true.
+
             bool no_default_font
                 Set this to true if you don't want to use ImGui's default
                 font. In this case you need to initialize the font
                 yourself after simgui_setup() is called.
+
+            bool disable_touch_extra_padding
+                When true, sokol_imgui.h will not overwrite ImGuiStyle.TouchExtraPadding
+                when touch input is detected.
 
             bool disable_paste_override
                 If set to true, sokol_imgui.h will not 'emulate' a Dear Imgui
@@ -364,6 +372,24 @@
     If sokol_app is being used, ImGui events are handled for you.
 
 
+    AUTOMATIC TOUCH INPUT TWEAKS
+    ============================
+    By default sokol_imgui.h does a few adjustments when touch input is detected,
+    these adjustments happen each frame in simgui_new_frame():
+
+    - ImGuiStyle.TouchExtraPadding is set to 8 pixels (can be tweaked via
+      simgui_desc_t.touch_extra_padding, or disabled with
+      simgui_desc_t.disable_touch_extra_padding)
+    - edge-resizing is disabled (this is because the edge-resize-handles
+      interfere with the window close button, e.g. a touch on the close
+      button is 'stolen' by the edge resize handles)
+
+    "Touch input detected" means that touch input events will set an
+    internal 'touch_active' flag to true, and mouse input events
+    will set that same flag to false (e.g. on mixed touch/mouse input
+    devices, the input behaviour will auto-adjust to the last used
+    input method).
+
     LICENSE
     =======
 
@@ -467,7 +493,9 @@ typedef struct simgui_desc_t {
     sg_pixel_format depth_format;
     int sample_count;
     const char* ini_filename;
+    float touch_extra_padding;      // extra hit area for touch input in logical pixels (default: 8 pixels)
     bool no_default_font;
+    bool disable_touch_extra_padding;   // if true, don't change ImGuiStyle.TouchExtraPadding
     bool disable_paste_override;    // if true, don't send Ctrl-V on EVENTTYPE_CLIPBOARD_PASTED
     bool disable_set_mouse_cursor;  // if true, don't control the mouse cursor type via sapp_set_mouse_cursor()
     bool disable_windows_resize_from_edges; // if true, only resize edges from the bottom right corner
@@ -524,6 +552,7 @@ inline void simgui_new_frame(const simgui_frame_desc_t& desc) { return simgui_ne
 #endif /* SOKOL_IMGUI_INCLUDED */
 
 //-- IMPLEMENTATION ------------------------------------------------------------
+// >>implementation
 #ifdef SOKOL_IMGUI_IMPL
 #define SOKOL_IMGUI_IMPL_INCLUDED (1)
 
@@ -546,6 +575,7 @@ inline void simgui_new_frame(const simgui_frame_desc_t& desc) { return simgui_ne
 
 #include <string.h> // memset
 #include <stdlib.h> // abort
+#include <float.h>  // FLT_MAX
 
 #if defined(__EMSCRIPTEN__) && !defined(SOKOL_DUMMY_BACKEND)
 #include <emscripten.h>
@@ -601,6 +631,7 @@ typedef struct {
     sg_pipeline def_pip;
     sg_buffer staging_buf;      // staging buffer for font updates
     int staging_buf_size;
+    bool touch_active;      // set to true in touch events, used to decide if touch padding should be set
     // separate shader and pipeline for unfilterable user images
     sg_shader shd_unfilterable;
     sg_pipeline pip_unfilterable;
@@ -2096,6 +2127,7 @@ static bool _simgui_is_osx(void) {
 static simgui_desc_t _simgui_desc_defaults(const simgui_desc_t* desc) {
     simgui_desc_t res = *desc;
     res.max_vertices = _simgui_def(res.max_vertices, 65536);
+    res.touch_extra_padding = _simgui_def(res.touch_extra_padding, 8.0f);
     return res;
 }
 
@@ -2156,6 +2188,14 @@ static void _simgui_imgui_style_colors_dark(void) {
         ImGui::StyleColorsDark();
     #else
         _SIMGUI_CFUNC(StyleColorsDark)(_SIMGUI_CFUNC(GetStyle)());
+    #endif
+}
+
+static ImGuiStyle* _simgui_imgui_get_style(void) {
+    #if defined(__cplusplus)
+        return &ImGui::GetStyle();
+    #else
+        return _SIMGUI_CFUNC(GetStyle)();
     #endif
 }
 
@@ -2547,7 +2587,6 @@ SOKOL_API_IMPL void simgui_setup(const simgui_desc_t* desc) {
     if (!_simgui.desc.no_default_font) {
         _simgui_io_add_font_default(io);
     }
-    io->ConfigWindowsResizeFromEdges = !_simgui.desc.disable_windows_resize_from_edges;
 
     // create sokol-gfx resources
     sg_push_debug_group("sokol-imgui-setup");
@@ -2762,7 +2801,18 @@ SOKOL_API_IMPL void simgui_new_frame(const simgui_frame_desc_t* desc) {
     _simgui.flush_called = false;
     _simgui.draw_called = false;
     _simgui.cur_dpi_scale = _simgui_def(desc->dpi_scale, 1.0f);
+    // apply touch padding if needed and allowed
+    if (!_simgui.desc.disable_touch_extra_padding) {
+        const float pad = _simgui.touch_active ? _simgui.desc.touch_extra_padding : 0.0f;
+        ImGuiStyle* style = _simgui_imgui_get_style();
+        style->TouchExtraPadding.x = pad;
+        style->TouchExtraPadding.y = pad;
+    }
+
     ImGuiIO* io = _simgui_imgui_get_io();
+    // need to disable resize-from-edges when touch-padding is active, because
+    // the touch-padding on the resize-edges steals input from the windows close button
+    io->ConfigWindowsResizeFromEdges = !_simgui.desc.disable_windows_resize_from_edges && !_simgui.touch_active;
     io->DisplaySize.x = ((float)desc->width) / _simgui.cur_dpi_scale;
     io->DisplaySize.y = ((float)desc->height) / _simgui.cur_dpi_scale;
     io->DisplayFramebufferScale.x = _simgui.cur_dpi_scale;
@@ -2989,6 +3039,7 @@ SOKOL_API_IMPL void simgui_add_focus_event(bool focus) {
 
 SOKOL_API_IMPL void simgui_add_mouse_pos_event(float x, float y) {
     SOKOL_ASSERT(_SIMGUI_INIT_COOKIE == _simgui.init_cookie);
+    _simgui.touch_active = false;
     ImGuiIO* io = _simgui_imgui_get_io();
     _simgui_io_add_mouse_source_event(io, ImGuiMouseSource_Mouse);
     _simgui_io_add_mouse_pos_event(io, x, y);
@@ -2996,6 +3047,7 @@ SOKOL_API_IMPL void simgui_add_mouse_pos_event(float x, float y) {
 
 SOKOL_API_IMPL void simgui_add_touch_pos_event(float x, float y) {
     SOKOL_ASSERT(_SIMGUI_INIT_COOKIE == _simgui.init_cookie);
+    _simgui.touch_active = true;
     ImGuiIO* io = _simgui_imgui_get_io();
     _simgui_io_add_mouse_source_event(io, ImGuiMouseSource_TouchScreen);
     _simgui_io_add_mouse_pos_event(io, x, y);
@@ -3003,6 +3055,7 @@ SOKOL_API_IMPL void simgui_add_touch_pos_event(float x, float y) {
 
 SOKOL_API_IMPL void simgui_add_mouse_button_event(int mouse_button, bool down) {
     SOKOL_ASSERT(_SIMGUI_INIT_COOKIE == _simgui.init_cookie);
+    _simgui.touch_active = false;
     ImGuiIO* io = _simgui_imgui_get_io();
     _simgui_io_add_mouse_source_event(io, ImGuiMouseSource_Mouse);
     _simgui_io_add_mouse_button_event(io, mouse_button, down);
@@ -3010,6 +3063,7 @@ SOKOL_API_IMPL void simgui_add_mouse_button_event(int mouse_button, bool down) {
 
 SOKOL_API_IMPL void simgui_add_touch_button_event(int mouse_button, bool down) {
     SOKOL_ASSERT(_SIMGUI_INIT_COOKIE == _simgui.init_cookie);
+    _simgui.touch_active = true;
     ImGuiIO* io = _simgui_imgui_get_io();
     _simgui_io_add_mouse_source_event(io, ImGuiMouseSource_TouchScreen);
     _simgui_io_add_mouse_button_event(io, mouse_button, down);
@@ -3252,9 +3306,11 @@ SOKOL_API_IMPL bool simgui_handle_event(const sapp_event* ev) {
         case SAPP_EVENTTYPE_TOUCHES_ENDED:
             simgui_add_touch_pos_event(ev->touches[0].pos_x / dpi_scale, ev->touches[0].pos_y / dpi_scale);
             simgui_add_touch_button_event(0, false);
+            simgui_add_touch_pos_event(-FLT_MAX, -FLT_MAX);
             break;
         case SAPP_EVENTTYPE_TOUCHES_CANCELLED:
             simgui_add_touch_button_event(0, false);
+            simgui_add_touch_pos_event(-FLT_MAX, -FLT_MAX);
             break;
         case SAPP_EVENTTYPE_KEY_DOWN:
             _simgui_update_modifiers(io, ev->modifiers);
