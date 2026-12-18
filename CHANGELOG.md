@@ -1,5 +1,23 @@
 ## Updates
 
+### 18-Dec-2026
+
+sokol_imgui.h: some tweaks to improve touch input behaviour:
+
+- sokol_imgui.h will now automatically manage `ImGuiStyle.TouchExtraPadding`
+  when touch input is detected (default padding is 8px), this can be tweaked
+  via the new config fields `simgui_desc_t.touch_extra_padding` and
+  `simgui_desc_t.disable_touch_extra_padding`.
+- edge-resizing is disabled when touch input is detected, this is because the
+  edge-resize-handles are stealing input from the close button which made closing
+  windows via touch input almost impossible (especially with the increased padding)
+- the sokol-app events `SAPP_EVENTTYPE_TOUCHES_ENDED` and
+  `SAPP_EVENTTYPE_TOUCHES_CANCELLED` now send an extra touch position event
+  `[-FLT_MAX,-FLT_MAX]`, this prevents tooltips from opening and then getting
+  stuck
+
+PR: https://github.com/floooh/sokol/pull/1682
+
 ### 13-Dec-2026
 
 - sokol_imgui.h macos/win: improve text input with Option/AltGr modifiers
