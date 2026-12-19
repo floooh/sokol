@@ -183,6 +183,9 @@
             log("sokol_filedialog.h is busy");
         }
 
+    NOTE: saving empty data is allowed by providing `.data.size = 0`, but you
+    still need to provide a valid pointer `.data.ptr` in that case!
+
     The `sfdlg_save()` function will make a heap snapshot of the data you provided,
     that means you can safely change or discard provided data right after `sfdlg_save()`
     returns.
@@ -853,9 +856,13 @@ _SOKOL_PRIVATE void _sfdlg_free_range(sfdlg_range_t* data) {
 }
 
 _SOKOL_PRIVATE sfdlg_range_t _sfdlg_malloc_copy(sfdlg_range_t data) {
-    SOKOL_ASSERT(data.ptr && (data.size > 0));
-    sfdlg_range_t res = _sfdlg_malloc_range(data.size);
-    memcpy((void*)res.ptr, data.ptr, data.size);
+    SOKOL_ASSERT(data.ptr);
+    // NOTE: always allocate at least one byte so that we get a valid
+    // allocation even for 'empty' data
+    sfdlg_range_t res = _sfdlg_malloc_range_with_terminating_zero(data.size);
+    if (data.size > 0) {
+        memcpy((void*)res.ptr, data.ptr, data.size);
+    }
     return res;
 }
 
@@ -1188,7 +1195,7 @@ _SOKOL_PRIVATE sfdlg_error_t _sfdlg_win32_write_file(HANDLE h, sfdlg_range_t dat
 
 _SOKOL_PRIVATE sfdlg_error_t _sfdlg_win32_save(const char* path, sfdlg_range_t data) {
     SOKOL_ASSERT(path);
-    SOKOL_ASSERT(data.ptr && (data.size > 0));
+    SOKOL_ASSERT(data.ptr);
     wchar_t* wpath = _sfdlg.win32.io_path;
     if (!_sfdlg_win32_utf8_to_wide(path, wpath, SFDLG_MAX_PATH_LENGTH)) {
         return SFDLG_ERROR_PATH_TOO_LONG;
@@ -2026,7 +2033,7 @@ _SOKOL_PRIVATE void _sfdlg_emsc_load(void) {
 }
 
 _SOKOL_PRIVATE void _sfdlg_emsc_save(void) {
-    SOKOL_ASSERT(_sfdlg.op.buffer.ptr && (_sfdlg.op.buffer.size > 0));
+    SOKOL_ASSERT(_sfdlg.op.buffer.ptr);
     _sfdlg.op.io_pending = true;
     sfdlg_js_save(_sfdlg_session, _sfdlg.op.path, _sfdlg.op.buffer.ptr, (double)_sfdlg.op.buffer.size);
 }
@@ -2109,7 +2116,7 @@ _SOKOL_PRIVATE sfdlg_error_t _sfdlg_posix_write_file(int fd, sfdlg_range_t data)
 
 _SOKOL_PRIVATE sfdlg_error_t _sfdlg_posix_save(const char* path, sfdlg_range_t data) {
     SOKOL_ASSERT(path);
-    SOKOL_ASSERT(data.ptr && (data.size > 0));
+    SOKOL_ASSERT(data.ptr);
     // if the file exists it must be a regular file (otherwise open creates the file)
     struct stat st;
     if (0 == stat(path, &st)) {
@@ -2258,7 +2265,7 @@ _SOKOL_PRIVATE bool _sfdlg_begin(bool is_save) {
 }
 
 _SOKOL_PRIVATE void _sfdlg_start_save(void) {
-    SOKOL_ASSERT(_sfdlg.op.buffer.ptr && (_sfdlg.op.buffer.size > 0));
+    SOKOL_ASSERT(_sfdlg.op.buffer.ptr);
     #if defined(_SFDLG_EMSCRIPTEN)
         _sfdlg_emsc_save();
     #elif defined(_SFDLG_WINDOWS)
@@ -2341,7 +2348,9 @@ SOKOL_API_IMPL bool sfdlg_save(const sfdlg_save_desc_t* desc) {
     SOKOL_ASSERT(_sfdlg_valid());
     SOKOL_ASSERT(!_sfdlg.in_callback);
     SOKOL_ASSERT(desc);
-    SOKOL_ASSERT(desc->data.ptr && (desc->data.size > 0));
+    // NOTE: we allow 'empty data' to be saved but still require a
+    // valid pointer, this is not a bug or oversight
+    SOKOL_ASSERT(desc->data.ptr);
     if (!_sfdlg_begin(true)) {
         return false;
     }
