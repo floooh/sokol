@@ -1464,6 +1464,7 @@ EM_JS(void, sfdlg_js_setup, (uint32_t session, int err_cancelled, int err_no_act
         },
         input: null,
         file: null,
+        load_handle: null,
         save_handle: null,
         quick_handles: [],
     };
@@ -1480,48 +1481,93 @@ EM_JS(void, sfdlg_js_shutdown, (void), {
         state.input = null;
     }
     state.file = null;
+    state.load_handle = null;
     state.save_handle = null;
     state.quick_handles = [];
 })
 
 EM_JS(void, sfdlg_js_open_dialog, (uint32_t session, char* path_buf, int path_buf_size), {
     const err = Module.sfdlg.err;
-    if (navigator.userActivation && !navigator.userActivation.isActive) {
+    const activated = () => !navigator.userActivation || navigator.userActivation.isActive;
+    if (!activated()) {
         __sfdlg_emsc_dialog_done(session, err.no_activation, 0);
         return;
     }
     Module.sfdlg.file = null;
-    let input = Module.sfdlg.input;
-    if (!input) {
-        input = document.createElement('input');
-        input.type = 'file';
-        input.style.display = 'none';
-        document.body.appendChild(input);
-        Module.sfdlg.input = input;
-    }
-    input.value = "";   // otherwise selecting the same file will give no change event
+    Module.sfdlg.load_handle = null;
     const buf = Number(path_buf);
-    input.onchange = () => {
+
+    // common exit for both picker variants, file === null means cancelled
+    const finish = (file, handle) => {
         if (Module.sfdlg.session !== session) {
             return;
         }
-        const file = (input.files && (input.files.length > 0)) ? input.files[0] : null;
         if (!file) {
             __sfdlg_emsc_dialog_done(session, err.cancelled, 0);
         } else if ((lengthBytesUTF8(file.name) + 1) > path_buf_size) {
             __sfdlg_emsc_dialog_done(session, err.path_too_long, 0);
         } else {
             Module.sfdlg.file = file;
+            Module.sfdlg.load_handle = handle;
             stringToUTF8(file.name, buf, path_buf_size);
             __sfdlg_emsc_dialog_done(session, 0, file.size);
         }
     };
-    input.oncancel = () => {
-        if (Module.sfdlg.session === session) {
-            __sfdlg_emsc_dialog_done(session, err.cancelled, 0);
+
+    const open_with_input = () => {
+        // NOTE: input.click() without user activation is silently ignored and
+        // never fires a change or cancel event
+        if (!activated()) {
+            __sfdlg_emsc_dialog_done(session, err.no_activation, 0);
+            return;
         }
+        let input = Module.sfdlg.input;
+        if (!input) {
+            input = document.createElement('input');
+            input.type = 'file';
+            input.style.display = 'none';
+            document.body.appendChild(input);
+            Module.sfdlg.input = input;
+        }
+        input.value = "";   // otherwise selecting the same file will give no change event
+        input.onchange = () => {
+            finish((input.files && (input.files.length > 0)) ? input.files[0] : null, null);
+        };
+        input.oncancel = () => {
+            finish(null, null);
+        };
+        input.click();
     };
-    input.click();
+
+    // use open picker if available (Chromium), otherwise fall back to input element
+    // using the open picker allows the quick_save feature to also work after a load action
+    if (typeof window.showOpenFilePicker === 'function') {
+        window.showOpenFilePicker({ multiple: false }).then((handles) => {
+            const handle = handles[0];
+            handle.getFile().then(
+                (file) => finish(file, handle),
+                (e) => {
+                    console.error('sokol_filedialog.h: getFile() failed with', e);
+                    if (Module.sfdlg.session === session) {
+                        __sfdlg_emsc_dialog_done(session, err.read_failed, 0);
+                    }
+                });
+        }).catch((e) => {
+            if (e.name === 'AbortError') {
+                finish(null, null);
+            } else {
+                // e.g. SecurityError in cross-origin iframes
+                console.warn('sokol_filedialog.h: showOpenFilePicker() failed with', e);
+                // fallback to regular input element
+                if (Module.sfdlg.session === session) {
+                    open_with_input();
+                }
+            }
+        });
+    } else {
+        // Firefox/Safari: open with input element
+        open_with_input();
+    }
 })
 
 EM_JS(void, sfdlg_js_save_dialog, (uint32_t session, const char* name_cstr, char* path_buf, int path_buf_size), {
@@ -1554,9 +1600,8 @@ EM_JS(void, sfdlg_js_save_dialog, (uint32_t session, const char* name_cstr, char
             if (e.name === 'AbortError') {
                 finish(err.cancelled, "");
             } else {
-                if (e.name !== 'SecurityError') {
-                    console.warn('sokol_filedialog.h: showSaveFilePicker() failed with', e);
-                }
+                // e.g. cross-origin iframe SecurityError
+                console.warn('sokol_filedialog.h: showSaveFilePicker() failed with', e);
                 finish(0, name);
             }
         });
@@ -1646,7 +1691,7 @@ EM_JS(int, sfdlg_js_quick_begin, (uint32_t slot, char* path_buf, int path_buf_si
 })
 
 EM_JS(void, sfdlg_js_quick_store, (uint32_t slot, int is_save), {
-    Module.sfdlg.quick_handles[slot] = is_save ? Module.sfdlg.save_handle : null;
+    Module.sfdlg.quick_handles[slot] = is_save ? Module.sfdlg.save_handle : Module.sfdlg.load_handle;
 })
 
 _SOKOL_PRIVATE void _sfdlg_emsc_setup(void) {
