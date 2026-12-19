@@ -1534,7 +1534,19 @@ EM_JS(void, sfdlg_js_open_dialog, (uint32_t session, char* path_buf, int path_bu
         input.oncancel = () => {
             finish(null, null);
         };
+        // prefer input.showPicker because it throws without user activation,
+        // while input.click() just fails silently (should work since Safari 16)
+        if (typeof input.showPicker === 'function') {
+            try {
+                input.showPicker();
+            } catch (e) {
+                console.warn('sokol_filedialog.h: input.showPicker failed with', e);
+                __sfdlg_emsc_dialog_done(session, err.no_activation, 0);
+            }
+        } else {
+            // worst case: fall back to input.click
         input.click();
+        }
     };
 
     // use open picker if available (Chromium), otherwise fall back to input element
