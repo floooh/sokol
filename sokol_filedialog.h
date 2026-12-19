@@ -161,7 +161,6 @@ typedef struct sfdlg_save_response_t {
     bool cancelled;             // dialog cancelled or sfdlg_shutdown() (always set together with .failed)
     sfdlg_error_t error_code;   // detailed error code when .failed is true
     const char* path;           // UTF-8 path (web: file name), only valid inside the callback
-    size_t size;                // number of bytes written
     void* user_data;            // optional user data
 } sfdlg_save_response_t;
 
@@ -1925,10 +1924,6 @@ _SOKOL_PRIVATE void _sfdlg_finish(sfdlg_error_t error) {
             resp.cancelled = (error == SFDLG_ERROR_CANCELLED);
             resp.error_code = error;
             resp.path = _sfdlg.op.path;
-            if (!failed) {
-                SOKOL_ASSERT(_sfdlg.op.buffer.size > 0);
-                resp.size = _sfdlg.op.buffer.size;
-            }
             resp.user_data = _sfdlg.op.user_data;
             _sfdlg.op.save_callback(&resp);
         }
