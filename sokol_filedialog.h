@@ -280,6 +280,11 @@ inline bool sfdlg_save(const sfdlg_save_desc_t& desc) { return sfdlg_save(&desc)
 #ifdef SOKOL_FILEDIALOG_IMPL
 #define SOKOL_FILEDIALOG_IMPL_INCLUDED (1)
 
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable:4505)   // unreferenced local function has been removed
+#endif
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -539,12 +544,6 @@ _SOKOL_PRIVATE void _sfdlg_free(void* ptr) {
     } else {
         free(ptr);
     }
-}
-
-_SOKOL_PRIVATE void* _sfdlg_malloc_clear(size_t size) {
-    void* ptr = _sfdlg_malloc(size);
-    _sfdlg_clear(ptr, size);
-    return ptr;
 }
 
 _SOKOL_PRIVATE sfdlg_range_t _sfdlg_malloc_range(size_t size) {
@@ -2102,4 +2101,7 @@ SOKOL_API_IMPL void sfdlg_dowork(void) {
     }
 }
 
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 #endif // SOKOL_FILEDIALOG_IMPL
