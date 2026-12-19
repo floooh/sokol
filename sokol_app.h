@@ -312,7 +312,7 @@
         int sapp_sample_count(void)
             Return the MSAA sample count of the default framebuffer.
 
-        const void* sapp_get_platform_window_handle(void)
+        const void* sapp_get_platform_window(void)
             This is a common wrapper for getting a platform
             specific window handle (which can then be plugged into some
             other sokol headers). For details see sapp_macos_get_window()
@@ -2304,7 +2304,7 @@ SOKOL_APP_API_DECL const char* sapp_get_dropped_file_path(int index);
 SOKOL_APP_API_DECL void sapp_run(const sapp_desc* desc);
 
 /* return platform specific window handle (see Sapp_win32_get_window() etc...) */
-SOKOL_APP_API_DECL const void* sapp_get_platform_window_handle(void);
+SOKOL_APP_API_DECL const void* sapp_get_platform_window(void);
 
 /* EGL: get EGLDisplay object */
 SOKOL_APP_API_DECL const void* sapp_egl_get_display(void);
@@ -15133,7 +15133,7 @@ _SOKOL_PRIVATE const void* _sapp_android_get_native_window(void) {
     #endif
 }
 
-_SOKOL_PRIVATE const void* _sapp_get_platform_window_handle(void) {
+_SOKOL_PRIVATE const void* _sapp_get_platform_window(void) {
     #if defined(_SAPP_MACOS)
         return _sapp_macos_get_window();
     #elif defined(_SAPP_IOS)
@@ -15470,9 +15470,9 @@ SOKOL_API_IMPL sapp_swapchain sapp_acquire_swapchain(void) {
     return _sapp_acquire_swapchain();
 }
 
-SOKOL_API_IMPL const void* sapp_get_platform_window_handle(void) {
+SOKOL_API_IMPL const void* sapp_get_platform_window(void) {
     SOKOL_ASSERT(_sapp.valid);
-    return _sapp_get_platform_window_handle();
+    return _sapp_get_platform_window();
 }
 
 SOKOL_API_IMPL const void* sapp_macos_get_window(void) {
