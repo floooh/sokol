@@ -21,9 +21,291 @@
     SOKOL_API_DECL              - same as SOKOL_FILEDIALOG_API_DECL
     SOKOL_API_IMPL              - public function implementation prefix (default: -)
 
+    If sokol_filedialog.h is compiled as a DLL, define the following before
+    including the declaration or implementation:
 
-    FIXME FIXME FIXME
+    SOKOL_DLL
 
+    On Windows, SOKOL_DLL will define SOKOL_FILEDIALOG_API_DECL as __declspec(dllexport)
+    or __declspec(dllimport) as needed.
+
+    On macOS, the implementation must be compiled as Objective-C.
+
+    DESIGN COMPROMISES:
+    ===================
+    The library has some design compromises in order to support the web platform
+    and to keep the code and usage simple:
+
+    - the actual load and save operations are integrated with the file selection
+      (unlike typical file picker libraries which only provide a file system
+      path), this design decision was dictated by web browser limitations
+    - the library makes a heap snapshot of the loaded and saved data and
+      doesn't support streaming load and save operations, this means it shouldn't
+      be used with large files
+    - the max file size is restricted by `size_t` (e.g. on 32-bit platforms
+      and regular WASM, the max file size is restricted to 4 GB)
+    - on the web, the full feature set is only supported on Chromium based
+      browsers, Firefox and Safari have 'best effort' fallback paths though
+      (for details see the doc section 'PLATFORM IMPLEMENTATION DETAILS')
+
+
+    STARTUP, DOWORK AND SHUTDOWN
+    ============================
+    First call `sfdlg_setup()`:
+
+        sfdlg_setup(&(sfdlg_desc_t){
+            .logger.func = slog_func,
+        });
+
+    You should at least provide a logging function, otherwise sokol_filedialog.h
+    will be completely silent on errors (usually you'd just plug in the
+    slog_func provided by sokol_log.h). Additionally you can provide your
+    own memory allocator:
+
+        sfdlg_setup(&(sfdlg_desc_t){
+            .logger.func = slog_func,
+            .allocator = {
+                .alloc_fn = my_alloc,
+                .free_fn = my_free,
+                .user_data = my_user_data,
+            },
+        });
+
+    Next add a call to `sfdlg_dowork()` in your frame callback (or otherwise
+    call that function frequently):
+
+        static void frame(void) {
+            sfdlg_dowork();
+            // ...
+        }
+
+    The `sfdlg_dowork()` function is needed because the load and save functions
+    are asynchronous and return immediately. Your application keeps rendering
+    while the file dialog is open, completion is signalled via callbacks.
+
+    The function `sfdlg_busy()` can be called to check if a load or save operation
+    is currently in flight (e.g. its associated completion callback hasn't been
+    called yet), only one operation can be in flight at a time.
+
+    To tear down sokol_filedialog.h, call:
+
+        sfdlg_shutdown();
+
+    If a file dialog is still open when the shutdown function is called
+    it will be 'cancelled'.
+
+
+    LOADING A FILE INTO MEMORY
+    ==========================
+    A typical `sfdlg_load()` call might look like this:
+
+        bool res = sfdlg_load(&(sfdlg_load_desc_t){
+            .title = "Load File",
+            .parent_window = sapp_get_platform_window(),
+            .max_size = max_accepted_file_size,
+            .callback = load_callback,
+        });
+        // a false result means some other operation is still in flight
+        if (!res) {
+            log("sokol_filedialog.h is busy");
+        }
+
+    The `.parent_window` handle is optional. When provided, some platforms
+    open the file dialog as a modal popup which prevents any input to the
+    application window. If you don't use sokol_app.h, the parent window handle
+    is:
+        - on Windows: a HWND
+        - on macOS: an NSWindow* bridge-casted to a void pointer via
+          (__bridge const void*)
+        - on Linux: an X11 Window handle
+
+    The `.max_size` sets an artificial file size limit so that the user
+    can't accidentally load a file that's larger than your application
+    is ready to handle (the default is 64 MBytes). Trying to load a bigger
+    file will fail with `SFDLG_ERROR_FILE_TOO_BIG`.
+
+    Additionally you can provide the following load parameters:
+
+        - `.default_folder`: when provided, the file dialog starts in this
+          filesystem folder
+        - `.user_data`: an optional user_data pointer which will be passed into
+          the callback
+        - `.quick_slot`: a save-slot number between 0 and `SFDLG_NUM_QUICKSLOTS`,
+          See the doc section 'ABOUT QUICK SAVE' for details.
+
+    The completion `.callback` function is called on success or failure, a typical
+    load callback looks like this:
+
+        static void load_callback(const sfdlg_load_response_t* response) {
+            if (response->success) {
+                // loading was successful, the loaded data is available
+                // via a ptr/size pair in .data and only valid during
+                // the callback
+                const void* ptr = response->data.ptr;
+                const size_t num_bytes = response->data.size;
+                // ...
+            } else if (response->cancelled) {
+                // the user has cancelled the file dialog
+                log("load operation was cancelled");
+            } else if (response->failed) {
+                // some other failure, the .error_code item has more details
+                log("load operation failed with %s", err_to_str(response->error_code));
+            }
+        }
+
+    The sfdlg_load_response_t struct also contains the following items:
+
+        - `.path`: the selected filesystem path, the pointer is valid
+          only during the callback and may point to an empty string
+        - `.user_data`: the user_data arg passed into `sfdlg_load()`
+
+    NOTE: The loaded data is guaranteed to have a trailing zero sentinel (which is
+    *not* included in `.data.size`). This means that if you're loading
+    text data, it's safe to treat `.data.ptr` as a C string.
+
+    SAVING A FILE TO DISK
+    =====================
+    To save a chunk of memory to disk you'd typically call `sfdlg_save()`
+    like this:
+
+        bool res = sfdlg_save(&(sfdlg_save_desc_t){
+            .title = "Save File",
+            .parent_window = sapp_get_platform_window(),
+            .default_name = "my_file.txt",
+            .data = {
+                .ptr = ...,
+                .size = ...,
+            },
+            .callback = save_callback,
+        });
+        // a false result means that a previous operation hasn't finished
+        if (!res) {
+            log("sokol_filedialog.h is busy");
+        }
+
+    The `sfdlg_save()` function will make a heap snapshot of the data you provided,
+    that means you can safely change or discard provided data right after `sfdlg_save()`
+    returns.
+
+    The save-callback function is optional and only needed if you're interested
+    in the completion of the save operation, whether the dialog was cancelled,
+    or an error occured:
+
+        static void save_callback(const sfdlg_save_response_t* response) {
+            if (response->success) {
+                log("File '%s' saved successfully!", response->path);
+            } else if (response->cancelled) {
+                log("Save dialog was cancelled");
+            } else if (response->failed) {
+                log("Save operation failed with %s", err_to_str(response->error_code));
+            }
+        }
+
+
+    ABOUT QUICK SAVE
+    ================
+    Quick save means saving a file to an already known path without opening
+    the file dialog (e.g. think of "Save As..." vs "Save" menu items). To initiate a
+    quick-save, set the `.quick_save` flag to true in the `sfdlg_save()` call:
+
+        sfdlg_save(&(sfdlg_save_desc_t){
+            .quick_save = true,
+            // ...
+        });
+
+    Now if sokol-filedialog already knows the path to save to from a previous
+    operation it will save to the known filesystem path without opening
+    the save dialog, otherwise it will fall back to a regular 'save as' via
+    the file dialog.
+
+    To avoid 'cross-pollution' in applicatons that have multiple 'save contexts'
+    (like saving a 3d model vs saving a texture), sokol-filedialog offers up
+    to 8 'quick slots' for remembering multiple quick-save file system paths.
+
+    For instance 3D models might be saved through slot 0:
+
+        sfdlg_save(&(sfdlg_save_desc_t){
+            .quick_slot = 0,
+            // ...
+        });
+
+    ...while textures might be saved through slot 1:
+
+        sfdlg_save(&(sfdlg_save_desc_t){
+            .quick_slot = 1,
+            // ...
+        });
+
+    Make sure to set the correct `.quick_slot` value across all
+    `sfdlg_save()` and `sfdlg_load()` calls!
+
+    ABOUT MEMORY MANAGEMENT
+    =======================
+    Currently sokol-filedialog prefers convenience over efficiency:
+
+    When loading a file, the entire file content is loaded into a heap-allocated
+    memory buffer before the completion callback is called, and likewise when saving
+    a file, a complete snapshot of the data to be saved is stored in a heap-
+    allocated memory buffer. The library remains owner of its heap allocations
+    (e.g. you never free any data you get from sokol-filedialog).
+
+    This means you shouldn't use sokol-filedialog for loading large files.
+
+    To prevent accidentally loading files larger than your application can handle,
+    use the `.max_size` item in the `sfdlg_load()` call. If the file picked by the
+    user is bigger than `.max_size`, loading will fail with a
+    `SFDLG_ERROR_FILE_TOO_BIG` error.
+
+    PLATFORM IMPLEMENTATION DETAILS
+    ===============================
+    - all platforms:
+        - an actual load- or save-operation starts in the next
+          `sfdlg_dowork()` call after the file dialog is closed
+        - on native platforms, the actual load and save runs synchronously
+          on the main thread (e.g. you might get a short stutter in your
+          frame rate)
+    - macOS:
+        - the sokol_filedialog.h implementation must be compiled with Objective-C
+        - uses `NSOpenPanel` and `NSSavePanel`
+        - if .parent_window is set, the panels are opened as modal sheets
+          (e.g. input to the application window is blocked)
+        - macOS remembers the last picked folder across application starts
+          (unless the application explicitly sets .default_folder)
+    - Windows:
+        - uses `IFileOpenDialog` / `IFileSaveDialog` running in a separate thread
+          (because those dialogs are blocking)
+        - if .parent_window is set, the dialog is modal (input to the application
+          window is blocked)
+        - Windows automatically remembers the last used folder after restart
+          (unless the application explicitly sets .default_folder)
+    - Linux/X11:
+        - spawns external tools in their own process (kdialog or zenity)
+        - kdialog is tried first when the env variable `XDG_CURRENT_DESKTOP` contains
+          the string 'KDE', otherwise `zenity` is tried first. If either fails
+          to start, the other is tried as fallback. If nothing works, the error
+          `SFDLG_ERROR_NOT_SUPPORTED` is reported
+    - Web (all browsers):
+        - `.path` in the response is only a filename
+        - `.title`, `.default_folder` and `.parent_window` are ignored
+    - Web/Chromium:
+        - uses the Chromium specific `showOpenFilePicker` and `showSaveFilePicker`
+          feature, those functions do *not* work in 'cross-origin iframes'. In
+          that case the Firefox/Safari fallback paths are used.
+        - `sfdlg_load()` and `sfdlg_save()` may be called outside an event handler,
+          but still while the page has 'user activation' (e.g. the calls must
+          happen 'close' to an input event)
+        - when `sfdlg_save()` is called outside the 'user activation window',
+          a download will be started instead of showing the file picker
+        - quick-save works as expected, but the first quick-save to a specific
+          file requires user confirmation
+    - Web/Firefox+Safari:
+        - loading goes through a hidden `<input type="file">` HTML element,
+          and saving goes through a direct download without showing a dialog
+          (there's no save picker in Firefox and Safari)
+        - `sfdlg_load()` may be called outside an event handler, but still
+          while the page has 'user activation'
+        - quick-save is ignored
+    - iOS/Android: `sfdlg_load()` and `sfdlg_save()` fail with `SFDLG_ERROR_NOT_SUPPORTED`
 
     LICENSE
     =======
@@ -145,7 +427,7 @@ typedef struct sfdlg_load_desc_t {
     size_t max_size;            // max accepted file size (otherwise SFDLG_ERROR_FILE_TOO_BIG), default: 64 MB
     const char* title;          // optional
     const char* default_folder; // optional, absolute or relative to the current directory (ignored on the web)
-    const void* parent_window;  // optional: NSWindow*, HWND or X11 Window (get with sapp_get_platform_window_handle())
+    const void* parent_window;  // optional: NSWindow*, HWND or X11 Window (get with sapp_get_platform_window())
     void (*callback)(const sfdlg_load_response_t* response);    // required
     void* user_data;            // optional
 } sfdlg_load_desc_t;
@@ -175,7 +457,7 @@ typedef struct sfdlg_save_desc_t {
     const char* title;          // optional
     const char* default_folder; // optional, absolute or relative to the current directory (ignored on the web), see FOLDERS
     const char* default_name;   // optional (web: the suggested or download name, default 'untitled')
-    const void* parent_window;  // optional: NSWindow*, HWND or X11 Window (get with sapp_get_platform_window_handle())
+    const void* parent_window;  // optional: NSWindow*, HWND or X11 Window (get with sapp_get_platform_window())
     sfdlg_range_t data;         // data to save, will be copied in sfdlg_save call
     void (*callback)(const sfdlg_save_response_t* response);    // optional
     void* user_data;            // optional user data
@@ -1545,7 +1827,7 @@ EM_JS(void, sfdlg_js_open_dialog, (uint32_t session, char* path_buf, int path_bu
             }
         } else {
             // worst case: fall back to input.click
-        input.click();
+            input.click();
         }
     };
 
