@@ -3,5 +3,5 @@
 #include "sokol_cmdbuf.h"
 
 void use_sokol_cmdbuf(void) {
-    scb_setup({});
+    scb_setup(scb_desc{});
 }

@@ -6,7 +6,7 @@
 #include "sokol_imgui.h"
 
 void use_imgui_impl() {
-    simgui_setup({});
+    simgui_setup(simgui_desc_t{});
 }
 
 int main() {
