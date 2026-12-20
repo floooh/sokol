@@ -3,5 +3,5 @@
 #include "sokol_debugtext.h"
 
 void use_debugtext_impl() {
-    sdtx_setup({});
+    sdtx_setup(sdtx_desc_t{});
 }

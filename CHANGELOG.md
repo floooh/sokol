@@ -1,5 +1,30 @@
 ## Updates
 
+### 20-Dec-2026
+
+Added a new header sokol_filedialog.h: this wraps the system file dialogs
+for Windows, macOS and Linux, and also has 'best effort' web support
+(and this is the main reason why this header exists, most existing
+filedialog wrappers don't support the web platform).
+
+On the web, Chromium specific features are used to get feature parity
+with native platforms, but a fallback solution for Firefox and Safari
+has been implemented as well (TL;DR: those don't support file picking
+for save operations).
+
+More details in the header documentation: [sokol_filedialog.h](https://github.com/floooh/sokol/blob/master/sokol_filedialog.h), and the new sample [filedialog-sapp](https://floooh.github.io/sokol-html5/player.html?name=filedialog).
+
+Plus some sokol_app.h changes:
+
+- A new function `const void* sapp_get_platform_window(void)`, this returns
+a type-erased platform-specific window handle, basically a common wrapper
+for the existing functions (like `sapp_win32_get_hwnd()`, `sapp_x11_get_window()` etc).
+- A small fix on macOS: when dragging a file over the application window, the
+mouse cursor no longer changes to indicate that the drop will be accepted when
+`sapp_desc.enable_dragndrop` is false.
+
+PR: https://github.com/floooh/sokol/pull/1681
+
 ### 18-Dec-2026
 
 sokol_imgui.h: some tweaks to improve touch input behaviour:

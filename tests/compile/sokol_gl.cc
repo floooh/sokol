@@ -3,5 +3,5 @@
 #include "sokol_gl.h"
 
 void use_gl_impl() {
-    sgl_setup({});
+    sgl_setup(sgl_desc_t{});
 }
