@@ -14,11 +14,14 @@ for save operations).
 
 More details in the header documentation: [sokol_filedialog.h](https://github.com/floooh/sokol/blob/master/sokol_filedialog.h), and the new sample [filedialog-sapp](https://floooh.github.io/sokol-html5/player.html?name=filedialog).
 
-Oh, and a new thing in sokol_app.h:
+Plus some sokol_app.h changes:
 
-A new function `const void* sapp_get_platform_window(void)`, this returns
+- A new function `const void* sapp_get_platform_window(void)`, this returns
 a type-erased platform-specific window handle, basically a common wrapper
 for the existing functions (like `sapp_win32_get_hwnd()`, `sapp_x11_get_window()` etc).
+- A small fix on macOS: when dragging a file over the application window, the
+mouse cursor no longer changes to indicate that the drop will be accepted when
+`sapp_desc.enable_dragndrop` is false.
 
 PR: https://github.com/floooh/sokol/pull/1681
 
