@@ -31,6 +31,11 @@
 
     On macOS, the implementation must be compiled as Objective-C.
 
+    EXAMPLE:
+    ========
+    See https://floooh.github.io/sokol-html5/player.html?name=filedialog
+    for example usage.
+
     DESIGN COMPROMISES:
     ===================
     The library has some design compromises in order to support the web platform
@@ -366,7 +371,7 @@ enum {
 /*
     sfdlg_range
 
-    Pointer/size-pair for passing memory regions into sokol-filedialog.
+    Pointer/size-pair for passing memory regions in and out of sokol-filedialog.
 */
 typedef struct sfdlg_range_t {
     const void* ptr;
@@ -389,7 +394,7 @@ typedef struct sfdlg_range_t {
 /*
     sfdlg_error_t
 
-    Used in sfdlg_load_response_t and sfdlg_save_response_t
+    Used in sfdlg_load_response_t and sfdlg_save_response_t.
 */
 typedef enum sfdlg_error_t {
     SFDLG_ERROR_NONE = 0,
@@ -408,7 +413,15 @@ typedef enum sfdlg_error_t {
 /*
     sfdlg_load_response_t
 
-    FIXME FIXME FIXME
+    Passed to the completion callback of sfdlg_load(). When `.success` is true,
+    `.data.ptr` points to the loaded data of size `.data.size`. Note that the
+    data is only valid inside the completion callback, so either process the
+    data immediately or make a copy for later.
+
+    The .path pointer is never null, but may point to an empty string in some
+    error situations.
+    On native platforms, .path is an absolute path, while on the web
+    it's only the filename.
 */
 typedef struct sfdlg_load_response_t {
     bool success;               // the data is loaded
@@ -423,14 +436,14 @@ typedef struct sfdlg_load_response_t {
 /*
     sfdlg_load_desc_t
 
-    FIXME FIXME FIXME
+    Passed as argument to sfdlg_load().
 */
 typedef struct sfdlg_load_desc_t {
     uint32_t quick_slot;        // quick slot index where the picked path will be stored
     size_t max_size;            // max accepted file size (otherwise SFDLG_ERROR_FILE_TOO_BIG), default: 64 MB
     const char* title;          // optional
     const char* default_folder; // optional, absolute or relative to the current directory (ignored on the web)
-    const void* parent_window;  // optional: NSWindow*, HWND or X11 Window (get with sapp_get_platform_window())
+    const void* parent_window;  // optional: NSWindow*, HWND or X11 Window (e.g. use sapp_get_platform_window())
     void (*callback)(const sfdlg_load_response_t* response);    // required
     void* user_data;            // optional
 } sfdlg_load_desc_t;
@@ -438,7 +451,12 @@ typedef struct sfdlg_load_desc_t {
 /*
     sfdlg_save_response_t
 
-    FIXME FIXME FIXME
+    Passed to the completion callback of sfdlg_save() to indicate success or failure.
+
+    The .path pointer is never null, but may point to an empty string in some
+    error situations.
+    On native platforms, .path is an absolute path, while on the web
+    it's only the filename.
 */
 typedef struct sfdlg_save_response_t {
     bool success;               // the data was successfully written
@@ -452,15 +470,15 @@ typedef struct sfdlg_save_response_t {
 /*
     sfdlg_save_desc_t
 
-    FIXME FIXME FIXME
+    Passed as argument to sfdlg_save().
 */
 typedef struct sfdlg_save_desc_t {
     uint32_t quick_slot;        // slot to use for quick-save path
-    bool quick_save;            // when true, skip save-dialog if quick-save path is set
+    bool quick_save;            // when true, skip save-dialog if quick-slot has a path
     const char* title;          // optional
-    const char* default_folder; // optional, absolute or relative to the current directory (ignored on the web), see FOLDERS
+    const char* default_folder; // optional, absolute or relative to the current directory (ignored on the web)
     const char* default_name;   // optional (web: the suggested or download name, default 'untitled')
-    const void* parent_window;  // optional: NSWindow*, HWND or X11 Window (get with sapp_get_platform_window())
+    const void* parent_window;  // optional: NSWindow*, HWND or X11 Window (e.g. use sapp_get_platform_window())
     sfdlg_range_t data;         // data to save, will be copied in sfdlg_save call
     void (*callback)(const sfdlg_save_response_t* response);    // optional
     void* user_data;            // optional user data
@@ -526,7 +544,9 @@ typedef struct sfdlg_allocator_t {
 /*
     sfdlg_desc_t
 
-    FIXME FIXME FIXME
+    Passed as argument to sfdlg_setup. Both the allocator and logger
+    are optional, but be aware that sokol-filedialog will be silent
+    when no logger is set.
 */
 typedef struct sfdlg_desc_t {
     sfdlg_allocator_t allocator;
