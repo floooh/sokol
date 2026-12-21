@@ -387,8 +387,9 @@
 
         const void* sapp_android_get_native_activity(void);
         const void* sapp_android_get_native_window(void);
-            On Android, get the native activity ANativeActivity pointer,
-            or native window ANativeWindow pointer, otherwise a null pointer.
+        const void* sapp_android_get_asset_manager(void);
+            On Android, get the native activity ANativeActivity, ANativeWindow
+            or AAssetManager pointers, otherwise a null pointer.
 
     --- Implement the frame-callback function, this function will be called
         on the same thread as the init callback, but might be on a different
@@ -2350,6 +2351,8 @@ SOKOL_APP_API_DECL const void* sapp_x11_get_display(void);
 SOKOL_APP_API_DECL const void* sapp_android_get_native_activity(void);
 /* Android: get native window handle */
 SOKOL_APP_API_DECL const void* sapp_android_get_native_window(void);
+/* Android: get AAssetManager handle of the native activity */
+SOKOL_APP_API_DECL const void* sapp_android_get_asset_manager(void);
 
 
 #ifdef __cplusplus
@@ -15133,6 +15136,15 @@ _SOKOL_PRIVATE const void* _sapp_android_get_native_activity(void) {
     #endif
 }
 
+_SOKOL_PRIVATE const void* _sapp_android_get_asset_manager(void) {
+    #if defined(_SAPP_ANDROID)
+        SOKOL_ASSERT(_sapp.android.activity);
+        return (void*)_sapp.android.activity->assetManager;
+    #else
+        return 0;
+    #endif
+}
+
 _SOKOL_PRIVATE const void* _sapp_android_get_native_window(void) {
     #if defined(_SAPP_ANDROID)
         return (void*)_sapp.android.current.window;
@@ -15547,6 +15559,11 @@ SOKOL_API_IMPL const void* sapp_android_get_native_activity(void) {
 SOKOL_API_IMPL const void* sapp_android_get_native_window(void) {
     SOKOL_ASSERT(_sapp.valid);
     return _sapp_android_get_native_window();
+}
+
+SOKOL_API_IMPL const void* sapp_android_get_asset_manager(void) {
+    SOKOL_ASSERT(_sapp.valid);
+    return _sapp_android_get_asset_manager();
 }
 
 SOKOL_API_IMPL void sapp_html5_ask_leave_site(bool ask) {
