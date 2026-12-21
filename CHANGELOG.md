@@ -1,5 +1,14 @@
 ## Updates
 
+### 21-Dec-2026
+
+sokol_app.h linux: The Linux backend now has a platform-specific
+callback for native events which can be set via `sapp_desc.android.native_event_callback`.
+This can be used to intercept platform events before sokol-app processes them, or
+handle events which are ignored by sokol-app.
+
+Thanks to @jiangbo for the PR (https://github.com/floooh/sokol/pull/1683).
+
 ### 20-Dec-2026
 
 Added a new header sokol_filedialog.h: this wraps the system file dialogs
