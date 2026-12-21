@@ -1029,7 +1029,12 @@ typedef struct sfetch_allocator_t {
     void* user_data;
 } sfetch_allocator_t;
 
-/* configuration values for sfetch_setup() */
+// Android specific configuration
+typedef struct {
+    const void* asset_manager;  // optional AAssetManager* (default: 0)
+} sfetch_android_desc_t;
+
+// configuration values for sfetch_setup()
 typedef struct sfetch_desc_t {
     uint32_t max_requests;          // max number of active requests across all channels (default: 128)
     uint32_t num_channels;          // number of channels to fetch requests in parallel (default: 1)
@@ -1038,10 +1043,10 @@ typedef struct sfetch_desc_t {
     sfetch_logger_t logger;         // optional log function overrides (default: NO LOGGING!)
 } sfetch_desc_t;
 
-/* a request handle to identify an active fetch request, returned by sfetch_send() */
+// a request handle to identify an active fetch request, returned by sfetch_send()
 typedef struct sfetch_handle_t { uint32_t id; } sfetch_handle_t;
 
-/* error codes */
+// error codes
 typedef enum sfetch_error_t {
     SFETCH_ERROR_NO_ERROR,
     SFETCH_ERROR_FILE_NOT_FOUND,
@@ -1053,7 +1058,7 @@ typedef enum sfetch_error_t {
     SFETCH_ERROR_JS_OTHER,          // check browser console for detailed error info
 } sfetch_error_t;
 
-/* the response struct passed to the response callback */
+// the response struct passed to the response callback
 typedef struct sfetch_response_t {
     sfetch_handle_t handle;         // request handle this response belongs to
     bool dispatched;                // true when request is in DISPATCHED state (lane has been assigned)
@@ -1072,7 +1077,7 @@ typedef struct sfetch_response_t {
     sfetch_range_t buffer;          // the user-provided buffer which holds the fetched data
 } sfetch_response_t;
 
-/* request parameters passed to sfetch_send() */
+// request parameters passed to sfetch_send()
 typedef struct sfetch_request_t {
     uint32_t channel;                                // index of channel this request is assigned to (default: 0)
     const char* path;                                // filesystem path or HTTP URL (required)
@@ -1082,53 +1087,48 @@ typedef struct sfetch_request_t {
     sfetch_range_t user_data;                        // ptr/size of a POD user data block which will be memcpy'd (optional)
 } sfetch_request_t;
 
-/* setup sokol-fetch (can be called on multiple threads) */
+// setup sokol-fetch (can be called on multiple threads)
 SOKOL_FETCH_API_DECL void sfetch_setup(const sfetch_desc_t* desc);
-/* discard a sokol-fetch context */
+// discard a sokol-fetch context
 SOKOL_FETCH_API_DECL void sfetch_shutdown(void);
-/* return true if sokol-fetch has been setup */
+// return true if sokol-fetch has been setup
 SOKOL_FETCH_API_DECL bool sfetch_valid(void);
-/* get the desc struct that was passed to sfetch_setup() */
+// get the desc struct that was passed to sfetch_setup()
 SOKOL_FETCH_API_DECL sfetch_desc_t sfetch_desc(void);
-/* return the max userdata size in number of bytes (SFETCH_MAX_USERDATA_UINT64 * sizeof(uint64_t)) */
+// return the max userdata size in number of bytes (SFETCH_MAX_USERDATA_UINT64 * sizeof(uint64_t))
 SOKOL_FETCH_API_DECL int sfetch_max_userdata_bytes(void);
-/* return the value of the SFETCH_MAX_PATH implementation config value */
+// return the value of the SFETCH_MAX_PATH implementation config value
 SOKOL_FETCH_API_DECL int sfetch_max_path(void);
 
-/* send a fetch-request, get handle to request back */
+// send a fetch-request, get handle to request back
 SOKOL_FETCH_API_DECL sfetch_handle_t sfetch_send(const sfetch_request_t* request);
-/* return true if a handle is valid *and* the request is alive */
+// return true if a handle is valid *and* the request is alive
 SOKOL_FETCH_API_DECL bool sfetch_handle_valid(sfetch_handle_t h);
-/* do per-frame work, moves requests into and out of IO threads, and invokes response-callbacks */
+// do per-frame work, moves requests into and out of IO threads, and invokes response-callbacks
 SOKOL_FETCH_API_DECL void sfetch_dowork(void);
 
-/* bind a data buffer to a request (request must not currently have a buffer bound, must be called from response callback */
+// bind a data buffer to a request (request must not currently have a buffer bound, must be called from response callback
 SOKOL_FETCH_API_DECL void sfetch_bind_buffer(sfetch_handle_t h, sfetch_range_t buffer);
-/* clear the 'buffer binding' of a request, returns previous buffer pointer (can be 0), must be called from response callback */
+// clear the 'buffer binding' of a request, returns previous buffer pointer (can be 0), must be called from response callback
 SOKOL_FETCH_API_DECL void* sfetch_unbind_buffer(sfetch_handle_t h);
-/* cancel a request that's in flight (will call response callback with .cancelled + .finished) */
+// cancel a request that's in flight (will call response callback with .cancelled + .finished)
 SOKOL_FETCH_API_DECL void sfetch_cancel(sfetch_handle_t h);
-/* pause a request (will call response callback each frame with .paused) */
+// pause a request (will call response callback each frame with .paused)
 SOKOL_FETCH_API_DECL void sfetch_pause(sfetch_handle_t h);
-/* continue a paused request */
+// continue a paused request
 SOKOL_FETCH_API_DECL void sfetch_continue(sfetch_handle_t h);
 
 #ifdef __cplusplus
-} /* extern "C" */
+} // extern "C"
 
-/* reference-based equivalents for c++ */
+// reference-based equivalents for c++
 inline void sfetch_setup(const sfetch_desc_t& desc) { return sfetch_setup(&desc); }
 inline sfetch_handle_t sfetch_send(const sfetch_request_t& request) { return sfetch_send(&request); }
 
 #endif
 #endif // SOKOL_FETCH_INCLUDED
 
-// ██ ███    ███ ██████  ██      ███████ ███    ███ ███████ ███    ██ ████████  █████  ████████ ██  ██████  ███    ██
-// ██ ████  ████ ██   ██ ██      ██      ████  ████ ██      ████   ██    ██    ██   ██    ██    ██ ██    ██ ████   ██
-// ██ ██ ████ ██ ██████  ██      █████   ██ ████ ██ █████   ██ ██  ██    ██    ███████    ██    ██ ██    ██ ██ ██  ██
-// ██ ██  ██  ██ ██      ██      ██      ██  ██  ██ ██      ██  ██ ██    ██    ██   ██    ██    ██ ██    ██ ██  ██ ██
-// ██ ██      ██ ██      ███████ ███████ ██      ██ ███████ ██   ████    ██    ██   ██    ██    ██  ██████  ██   ████
-//
+//==============================================================================
 // >>implementation
 #ifdef SOKOL_FETCH_IMPL
 #define SOKOL_FETCH_IMPL_INCLUDED (1)
@@ -1180,6 +1180,7 @@ inline sfetch_handle_t sfetch_send(const sfetch_request_t& request) { return sfe
     #define _SFETCH_PLATFORM_EMSCRIPTEN (1)
     #define _SFETCH_PLATFORM_WINDOWS (0)
     #define _SFETCH_PLATFORM_POSIX (0)
+    #define _SFETCH_PLATFORM_ANDROID (0)
     #define _SFETCH_HAS_THREADS (0)
 #elif defined(_WIN32)
     #ifndef WIN32_LEAN_AND_MEAN
@@ -1192,10 +1193,17 @@ inline sfetch_handle_t sfetch_send(const sfetch_request_t& request) { return sfe
     #define _SFETCH_PLATFORM_WINDOWS (1)
     #define _SFETCH_PLATFORM_EMSCRIPTEN (0)
     #define _SFETCH_PLATFORM_POSIX (0)
+    #define _SFETCH_PLATFORM_ANDROID (0)
     #define _SFETCH_HAS_THREADS (1)
 #else
     #include <pthread.h>
-    #include <stdio.h>  /* fopen, fread, fseek, fclose */
+    #include <stdio.h>  // fopen, fread, fseek, fclose
+    #if defined(__ANDROID__)
+        #include <android/asset_manager.h>
+        #define _SFETCH_PLATFORM_ANDROID (1)
+    #else
+        #define _SFETCH_PLATFORM_ANDROID (0)
+    #endif
     #define _SFETCH_PLATFORM_POSIX (1)
     #define _SFETCH_PLATFORM_EMSCRIPTEN (0)
     #define _SFETCH_PLATFORM_WINDOWS (0)
@@ -1207,18 +1215,12 @@ inline sfetch_handle_t sfetch_send(const sfetch_request_t& request) { return sfe
 #pragma warning(disable:4724) // potential mod by 0
 #endif
 
-// ███████ ████████ ██████  ██    ██  ██████ ████████ ███████
-// ██         ██    ██   ██ ██    ██ ██         ██    ██
-// ███████    ██    ██████  ██    ██ ██         ██    ███████
-//      ██    ██    ██   ██ ██    ██ ██         ██         ██
-// ███████    ██    ██   ██  ██████   ██████    ██    ███████
-//
 // >>structs
 typedef struct _sfetch_path_t {
     char buf[SFETCH_MAX_PATH];
 } _sfetch_path_t;
 
-/* a thread with incoming and outgoing message queue syncing */
+// a thread with incoming and outgoing message queue syncing
 #if _SFETCH_PLATFORM_POSIX
 typedef struct {
     pthread_t thread;
@@ -1243,7 +1245,7 @@ typedef struct {
 } _sfetch_thread_t;
 #endif
 
-/* file handle abstraction */
+// file handle abstraction
 #if _SFETCH_PLATFORM_POSIX
 typedef FILE* _sfetch_file_handle_t;
 #define _SFETCH_INVALID_FILE_HANDLE (0)
@@ -1254,30 +1256,30 @@ typedef HANDLE _sfetch_file_handle_t;
 typedef LPTHREAD_START_ROUTINE _sfetch_thread_func_t;
 #endif
 
-/* user-side per-request state */
+// user-side per-request state
 typedef struct {
-    bool pause;                 /* switch item to PAUSED state if true */
-    bool cont;                  /* switch item back to FETCHING if true */
-    bool cancel;                /* cancel the request, switch into FAILED state */
-    /* transfer IO => user thread */
-    uint32_t fetched_offset;    /* number of bytes fetched so far */
-    uint32_t fetched_size;      /* size of last fetched chunk */
+    bool pause;                 // switch item to PAUSED state if true
+    bool cont;                  // switch item back to FETCHING if true
+    bool cancel;                // cancel the request, switch into FAILED state
+    // transfer IO => user thread
+    uint32_t fetched_offset;    // number of bytes fetched so far
+    uint32_t fetched_size;      // size of last fetched chunk
     sfetch_error_t error_code;
     bool finished;
-    /* user thread only */
+    // user thread only
     size_t user_data_size;
     uint64_t user_data[SFETCH_MAX_USERDATA_UINT64];
 } _sfetch_item_user_t;
 
-/* thread-side per-request state */
+// thread-side per-request state
 typedef struct {
-    /* transfer IO => user thread */
+    // transfer IO => user thread
     uint32_t fetched_offset;
     uint32_t fetched_size;
     sfetch_error_t error_code;
     bool failed;
     bool finished;
-    /* IO thread only */
+    // IO thread only
     #if _SFETCH_PLATFORM_EMSCRIPTEN
     uint32_t http_range_offset;
     #else
@@ -1286,18 +1288,18 @@ typedef struct {
     uint32_t content_size;
 } _sfetch_item_thread_t;
 
-/* a request goes through the following states, ping-ponging between IO and user thread */
+// a request goes through the following states, ping-ponging between IO and user thread
 typedef enum _sfetch_state_t {
-    _SFETCH_STATE_INITIAL,      /* internal: request has just been initialized */
-    _SFETCH_STATE_ALLOCATED,    /* internal: request has been allocated from internal pool */
-    _SFETCH_STATE_DISPATCHED,   /* user thread: request has been dispatched to its IO channel */
-    _SFETCH_STATE_FETCHING,     /* IO thread: waiting for data to be fetched */
-    _SFETCH_STATE_FETCHED,      /* user thread: fetched data available */
-    _SFETCH_STATE_PAUSED,       /* user thread: request has been paused via sfetch_pause() */
-    _SFETCH_STATE_FAILED,       /* user thread: follow state or FETCHING if something went wrong */
+    _SFETCH_STATE_INITIAL,      // internal: request has just been initialized
+    _SFETCH_STATE_ALLOCATED,    // internal: request has been allocated from internal pool
+    _SFETCH_STATE_DISPATCHED,   // user thread: request has been dispatched to its IO channel
+    _SFETCH_STATE_FETCHING,     // IO thread: waiting for data to be fetched
+    _SFETCH_STATE_FETCHED,      // user thread: fetched data available
+    _SFETCH_STATE_PAUSED,       // user thread: request has been paused via sfetch_pause()
+    _SFETCH_STATE_FAILED,       // user thread: follow state or FETCHING if something went wrong
 } _sfetch_state_t;
 
-/* an internal request item */
+// an internal request item
 #define _SFETCH_INVALID_LANE (0xFFFFFFFF)
 typedef struct {
     sfetch_handle_t handle;
@@ -1308,17 +1310,17 @@ typedef struct {
     void (*callback) (const sfetch_response_t*);
     sfetch_range_t buffer;
 
-    /* updated by IO-thread, off-limits to user thread */
+    // updated by IO-thread, off-limits to user thread
     _sfetch_item_thread_t thread;
 
-    /* accessible by user-thread, off-limits to IO thread */
+    // accessible by user-thread, off-limits to IO thread
     _sfetch_item_user_t user;
 
-    /* big stuff at the end */
+    // big stuff at the end
     _sfetch_path_t path;
 } _sfetch_item_t;
 
-/* a pool of internal per-request items */
+// a pool of internal per-request items
 typedef struct {
     uint32_t size;
     uint32_t free_top;
@@ -1328,7 +1330,7 @@ typedef struct {
     bool valid;
 } _sfetch_pool_t;
 
-/* a ringbuffer for pool-slot ids */
+// a ringbuffer for pool-slot ids
 typedef struct {
     uint32_t head;
     uint32_t tail;
@@ -1336,7 +1338,7 @@ typedef struct {
     uint32_t* buf;
 } _sfetch_ring_t;
 
-/* an IO channel with its own IO thread */
+// an IO channel with its own IO thread
 struct _sfetch_t;
 typedef struct {
     struct _sfetch_t* ctx;  // back-pointer to thread-local _sfetch state pointer, since this isn't accessible from the IO threads
@@ -1353,7 +1355,7 @@ typedef struct {
     bool valid;
 } _sfetch_channel_t;
 
-/* the sfetch global state */
+// the sfetch global state
 typedef struct _sfetch_t {
     bool setup;
     bool valid;
@@ -1373,12 +1375,6 @@ static _sfetch_t* _sfetch;
 #endif
 #define _sfetch_def(val, def) (((val) == 0) ? (def) : (val))
 
-// ██       ██████   ██████   ██████  ██ ███    ██  ██████
-// ██      ██    ██ ██       ██       ██ ████   ██ ██
-// ██      ██    ██ ██   ███ ██   ███ ██ ██ ██  ██ ██   ███
-// ██      ██    ██ ██    ██ ██    ██ ██ ██  ██ ██ ██    ██
-// ███████  ██████   ██████   ██████  ██ ██   ████  ██████
-//
 // >>logging
 #if defined(SOKOL_DEBUG)
 #define _SFETCH_LOGITEM_XMACRO(item,msg) #item ": " msg,
@@ -1411,12 +1407,6 @@ static void _sfetch_log(sfetch_log_item_t log_item, uint32_t log_level, uint32_t
     }
 }
 
-// ███    ███ ███████ ███    ███  ██████  ██████  ██    ██
-// ████  ████ ██      ████  ████ ██    ██ ██   ██  ██  ██
-// ██ ████ ██ █████   ██ ████ ██ ██    ██ ██████    ████
-// ██  ██  ██ ██      ██  ██  ██ ██    ██ ██   ██    ██
-// ██      ██ ███████ ██      ██  ██████  ██   ██    ██
-//
 // >>memory
 _SOKOL_PRIVATE void _sfetch_clear(void* ptr, size_t size) {
     SOKOL_ASSERT(ptr && (size > 0));
@@ -1479,12 +1469,6 @@ _SOKOL_PRIVATE _sfetch_path_t _sfetch_path_make(const char* str) {
     return res;
 }
 
-// ███    ███ ███████ ███████ ███████  █████   ██████  ███████      ██████  ██    ██ ███████ ██    ██ ███████
-// ████  ████ ██      ██      ██      ██   ██ ██       ██          ██    ██ ██    ██ ██      ██    ██ ██
-// ██ ████ ██ █████   ███████ ███████ ███████ ██   ███ █████       ██    ██ ██    ██ █████   ██    ██ █████
-// ██  ██  ██ ██           ██      ██ ██   ██ ██    ██ ██          ██ ▄▄ ██ ██    ██ ██      ██    ██ ██
-// ██      ██ ███████ ███████ ███████ ██   ██  ██████  ███████      ██████   ██████  ███████  ██████  ███████
-//                                                                     ▀▀
 // >>message queue
 _SOKOL_PRIVATE uint32_t _sfetch_ring_wrap(const _sfetch_ring_t* rb, uint32_t i) {
     return i % rb->num;
@@ -1565,12 +1549,6 @@ _SOKOL_PRIVATE uint32_t _sfetch_ring_peek(const _sfetch_ring_t* rb, uint32_t ind
     return rb->buf[rb_index];
 }
 
-// ██████  ███████  ██████  ██    ██ ███████ ███████ ████████     ██████   ██████   ██████  ██
-// ██   ██ ██      ██    ██ ██    ██ ██      ██         ██        ██   ██ ██    ██ ██    ██ ██
-// ██████  █████   ██    ██ ██    ██ █████   ███████    ██        ██████  ██    ██ ██    ██ ██
-// ██   ██ ██      ██ ▄▄ ██ ██    ██ ██           ██    ██        ██      ██    ██ ██    ██ ██
-// ██   ██ ███████  ██████   ██████  ███████ ███████    ██        ██       ██████   ██████  ███████
-//                     ▀▀
 // >>request pool
 _SOKOL_PRIVATE uint32_t _sfetch_make_id(uint32_t index, uint32_t gen_ctr) {
     return (gen_ctr<<16) | (index & 0xFFFF);
@@ -1713,12 +1691,6 @@ _SOKOL_PRIVATE _sfetch_item_t* _sfetch_pool_item_lookup(_sfetch_pool_t* pool, ui
     return 0;
 }
 
-// ██████   ██████  ███████ ██ ██   ██
-// ██   ██ ██    ██ ██      ██  ██ ██
-// ██████  ██    ██ ███████ ██   ███
-// ██      ██    ██      ██ ██  ██ ██
-// ██       ██████  ███████ ██ ██   ██
-//
 // >>posix
 #if _SFETCH_PLATFORM_POSIX
 _SOKOL_PRIVATE _sfetch_file_handle_t _sfetch_file_open(const _sfetch_path_t* path) {
@@ -1876,12 +1848,6 @@ _SOKOL_PRIVATE void _sfetch_thread_dequeue_outgoing(_sfetch_thread_t* thread, _s
 }
 #endif /* _SFETCH_PLATFORM_POSIX */
 
-// ██     ██ ██ ███    ██ ██████   ██████  ██     ██ ███████
-// ██     ██ ██ ████   ██ ██   ██ ██    ██ ██     ██ ██
-// ██  █  ██ ██ ██ ██  ██ ██   ██ ██    ██ ██  █  ██ ███████
-// ██ ███ ██ ██ ██  ██ ██ ██   ██ ██    ██ ██ ███ ██      ██
-//  ███ ███  ██ ██   ████ ██████   ██████   ███ ███  ███████
-//
 // >>windows
 #if _SFETCH_PLATFORM_WINDOWS
 _SOKOL_PRIVATE bool _sfetch_win32_utf8_to_wide(const char* src, wchar_t* dst, int dst_num_bytes) {
@@ -2058,12 +2024,6 @@ _SOKOL_PRIVATE void _sfetch_thread_dequeue_outgoing(_sfetch_thread_t* thread, _s
 }
 #endif /* _SFETCH_PLATFORM_WINDOWS */
 
-//  ██████ ██   ██  █████  ███    ██ ███    ██ ███████ ██      ███████
-// ██      ██   ██ ██   ██ ████   ██ ████   ██ ██      ██      ██
-// ██      ███████ ███████ ██ ██  ██ ██ ██  ██ █████   ██      ███████
-// ██      ██   ██ ██   ██ ██  ██ ██ ██  ██ ██ ██      ██           ██
-//  ██████ ██   ██ ██   ██ ██   ████ ██   ████ ███████ ███████ ███████
-//
 // >>channels
 
 /* per-channel request handler for native platforms accessing the local filesystem */
@@ -2620,12 +2580,6 @@ _SOKOL_PRIVATE sfetch_desc_t _sfetch_desc_defaults(const sfetch_desc_t* desc) {
     return res;
 }
 
-// ██████  ██    ██ ██████  ██      ██  ██████
-// ██   ██ ██    ██ ██   ██ ██      ██ ██
-// ██████  ██    ██ ██████  ██      ██ ██
-// ██      ██    ██ ██   ██ ██      ██ ██
-// ██       ██████  ██████  ███████ ██  ██████
-//
 // >>public
 SOKOL_API_IMPL void sfetch_setup(const sfetch_desc_t* desc_) {
     SOKOL_ASSERT(desc_);
