@@ -955,7 +955,6 @@ extern "C" {
 #define _SFETCH_LOG_ITEMS \
     _SFETCH_LOGITEM_XMACRO(OK, "Ok") \
     _SFETCH_LOGITEM_XMACRO(MALLOC_FAILED, "memory allocation failed") \
-    _SFETCH_LOGITEM_XMACRO(FILE_PATH_UTF8_DECODING_FAILED, "failed converting file path from UTF8 to wide") \
     _SFETCH_LOGITEM_XMACRO(SEND_QUEUE_FULL, "send queue full (adjust via sfetch_desc_t.max_requests)")  \
     _SFETCH_LOGITEM_XMACRO(REQUEST_CHANNEL_INDEX_TOO_BIG, "channel index too big (adjust via sfetch_desc_t.num_channels)") \
     _SFETCH_LOGITEM_XMACRO(REQUEST_PATH_IS_NULL, "file path is nullptr (sfetch_request_t.path)") \
@@ -1409,6 +1408,8 @@ static const char* _sfetch_log_messages[] = {
 #define _SFETCH_INFO(code) _sfetch_log(SFETCH_LOGITEM_ ##code, 3, __LINE__)
 
 static void _sfetch_log(sfetch_log_item_t log_item, uint32_t log_level, uint32_t line_nr) {
+    // make sure we're not called from the IO threads (or from sfetch_setup before the context is allocated)
+    SOKOL_ASSERT(_sfetch);
     if (_sfetch->desc.logger.func) {
         #if defined(SOKOL_DEBUG)
             const char* filename = __FILE__;
@@ -1953,8 +1954,8 @@ _SOKOL_PRIVATE _sfetch_file_handle_t _sfetch_file_open(const _sfetch_file_ctx_t*
     _SOKOL_UNUSED(fctx);
     wchar_t w_path[SFETCH_MAX_PATH];
     if (!_sfetch_win32_utf8_to_wide(path->buf, w_path, sizeof(w_path))) {
-        _SFETCH_ERROR(FILE_PATH_UTF8_DECODING_FAILED);
-        return 0;
+        // no logging here since the code runs on the IO thread where _sfetch is null
+        return _SFETCH_INVALID_FILE_HANDLE;
     }
     _sfetch_file_handle_t h = CreateFileW(
         w_path,                 /* lpFileName */
