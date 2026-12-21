@@ -2112,6 +2112,10 @@ typedef struct sapp_android_desc {
     bool (*native_event_cb)(const void* native_event);
 } sapp_android_desc;
 
+typedef struct sapp_x11_desc {
+    bool (*native_event_cb)(const void* native_event);
+} sapp_x11_desc;
+
 typedef struct sapp_desc {
     void (*init_cb)(void);                  // these are the user-provided callbacks without user data
     void (*frame_cb)(void);
@@ -2152,6 +2156,7 @@ typedef struct sapp_desc {
     sapp_html5_desc html5;
     sapp_ios_desc ios;
     sapp_android_desc android;
+    sapp_x11_desc x11;
 } sapp_desc;
 
 /* HTML5 specific: request and response structs for
@@ -14381,6 +14386,9 @@ _SOKOL_PRIVATE void _sapp_x11_on_selectionrequest(XEvent* event) {
 }
 
 _SOKOL_PRIVATE void _sapp_x11_process_event(XEvent* event) {
+    if (_sapp.desc.x11.native_event_cb && _sapp.desc.x11.native_event_cb(event)) {
+        return;
+    }
     switch (event->type) {
         case GenericEvent:
             _sapp_x11_on_genericevent(event);
