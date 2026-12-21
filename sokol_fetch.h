@@ -1030,7 +1030,7 @@ typedef struct sfetch_allocator_t {
 } sfetch_allocator_t;
 
 // Android specific configuration
-typedef struct {
+typedef struct sfetch_android_desc_t {
     const void* asset_manager;  // optional AAssetManager* (default: 0)
 } sfetch_android_desc_t;
 
@@ -1039,6 +1039,7 @@ typedef struct sfetch_desc_t {
     uint32_t max_requests;          // max number of active requests across all channels (default: 128)
     uint32_t num_channels;          // number of channels to fetch requests in parallel (default: 1)
     uint32_t num_lanes;             // max number of requests active on the same channel (default: 1)
+    sfetch_android_desc_t android;  // Android specific options
     sfetch_allocator_t allocator;   // optional memory allocation overrides (default: malloc/free)
     sfetch_logger_t logger;         // optional log function overrides (default: NO LOGGING!)
 } sfetch_desc_t;
@@ -1246,7 +1247,15 @@ typedef struct {
 #endif
 
 // file handle abstraction
-#if _SFETCH_PLATFORM_POSIX
+#if _SFETCH_PLATFORM_ANDROID
+typedef struct {
+    AAsset* asset;  // for files in the APK assets (relative paths)
+    FILE* file;     // for regular filesystem files (absolute paths)
+} _sfetch_file_handle_t;
+static const _sfetch_file_handle_t _sfetch_invalid_file_handle = { 0, 0 };
+#define _SFETCH_INVALID_FILE_HANDLE (_sfetch_invalid_file_handle)
+typedef void*(*_sfetch_thread_func_t)(void*);
+#elif _SFETCH_PLATFORM_POSIX
 typedef FILE* _sfetch_file_handle_t;
 #define _SFETCH_INVALID_FILE_HANDLE (0)
 typedef void*(*_sfetch_thread_func_t)(void*);
@@ -1355,12 +1364,22 @@ typedef struct {
     bool valid;
 } _sfetch_channel_t;
 
+// context struct passed into platform specific _sfetch_file_open funcs
+typedef struct {
+    #if _SFETCH_PLATFORM_ANDROID
+    AAssetManager* asset_manager;   // 0 if not set in sfetch_desc_t
+    #else
+    int unused;
+    #endif
+} _sfetch_file_ctx_t;
+
 // the sfetch global state
 typedef struct _sfetch_t {
     bool setup;
     bool valid;
     bool in_callback;
     sfetch_desc_t desc;
+    _sfetch_file_ctx_t file_ctx;
     _sfetch_pool_t pool;
     _sfetch_channel_t chn[SFETCH_MAX_CHANNELS];
 } _sfetch_t;
@@ -1693,7 +1712,72 @@ _SOKOL_PRIVATE _sfetch_item_t* _sfetch_pool_item_lookup(_sfetch_pool_t* pool, ui
 
 // >>posix
 #if _SFETCH_PLATFORM_POSIX
-_SOKOL_PRIVATE _sfetch_file_handle_t _sfetch_file_open(const _sfetch_path_t* path) {
+#if _SFETCH_PLATFORM_ANDROID
+// Android variants of the POSIX functions call into AAssetManager for relative paths (and an asset manager is provided)
+_SOKOL_PRIVATE _sfetch_file_handle_t _sfetch_file_open(const _sfetch_file_ctx_t* fctx, const _sfetch_path_t* path) {
+    _sfetch_file_handle_t h = _SFETCH_INVALID_FILE_HANDLE;
+    if (fctx->asset_manager && (path->buf[0] != '/')) {
+        // relative path: load through AAssetManager
+        h.asset = AAssetManager_open(fctx->asset_manager, path->buf, AASSET_MODE_STREAMING);
+    } else {
+        // absolute path or no asset manager: load from filesystem
+        h.file = fopen(path->buf, "rb");
+    }
+    return h;
+}
+
+_SOKOL_PRIVATE void _sfetch_file_close(_sfetch_file_handle_t h) {
+    if (h.asset) {
+        AAsset_close(h.asset);
+    }
+    if (h.file) {
+        fclose(h.file);
+    }
+}
+
+_SOKOL_PRIVATE bool _sfetch_file_handle_valid(_sfetch_file_handle_t h) {
+    return (h.asset != 0) || (h.file != 0);
+}
+
+_SOKOL_PRIVATE uint32_t _sfetch_file_size(_sfetch_file_handle_t h) {
+    if (h.asset) {
+        off64_t len = AAsset_getLength64(h.asset);
+        SOKOL_ASSERT(len >= 0);
+        return (uint32_t)len;
+    } else {
+        fseek(h.file, 0, SEEK_END);
+        long fpos = ftell(h.file);
+        SOKOL_ASSERT(fpos >= 0);
+        return (uint32_t)fpos;
+    }
+}
+
+_SOKOL_PRIVATE bool _sfetch_file_read(_sfetch_file_handle_t h, uint32_t offset, uint32_t num_bytes, void* ptr) {
+    if (h.asset) {
+        if (AAsset_seek64(h.asset, (off64_t)offset, SEEK_SET) != (off64_t)offset) {
+            return false;
+        }
+        // AAsset_read() can return fewer bytes than requested
+        uint8_t* dst = (uint8_t*)ptr;
+        uint32_t remaining = num_bytes;
+        while (remaining > 0) {
+            int res = AAsset_read(h.asset, dst, remaining);
+            if (res <= 0) {
+                return false;
+            }
+            dst += res;
+            remaining -= (uint32_t)res;
+        }
+        return true;
+    } else {
+        fseek(h.file, (long)offset, SEEK_SET);
+        return num_bytes == fread(ptr, 1, num_bytes, h.file);
+    }
+}
+#else
+// regular POSIX file functions
+_SOKOL_PRIVATE _sfetch_file_handle_t _sfetch_file_open(const _sfetch_file_ctx_t* fctx, const _sfetch_path_t* path) {
+    _SOKOL_UNUSED(fctx);
     return fopen(path->buf, "rb");
 }
 
@@ -1716,6 +1800,7 @@ _SOKOL_PRIVATE bool _sfetch_file_read(_sfetch_file_handle_t h, uint32_t offset, 
     fseek(h, (long)offset, SEEK_SET);
     return num_bytes == fread(ptr, 1, num_bytes, h);
 }
+#endif
 
 _SOKOL_PRIVATE bool _sfetch_thread_init(_sfetch_thread_t* thread, _sfetch_thread_func_t thread_func, void* thread_arg) {
     SOKOL_ASSERT(thread && !thread->valid && !thread->stop_requested);
@@ -1864,7 +1949,8 @@ _SOKOL_PRIVATE bool _sfetch_win32_utf8_to_wide(const char* src, wchar_t* dst, in
     }
 }
 
-_SOKOL_PRIVATE _sfetch_file_handle_t _sfetch_file_open(const _sfetch_path_t* path) {
+_SOKOL_PRIVATE _sfetch_file_handle_t _sfetch_file_open(const _sfetch_file_ctx_t* fctx, const _sfetch_path_t* path) {
+    _SOKOL_UNUSED(fctx);
     wchar_t w_path[SFETCH_MAX_PATH];
     if (!_sfetch_win32_utf8_to_wide(path->buf, w_path, sizeof(w_path))) {
         _SFETCH_ERROR(FILE_PATH_UTF8_DECODING_FAILED);
@@ -2061,7 +2147,7 @@ _SOKOL_PRIVATE void _sfetch_request_handler(_sfetch_t* ctx, uint32_t slot_id) {
                 SOKOL_ASSERT(path->buf[0]);
                 SOKOL_ASSERT(thread->fetched_offset == 0);
                 SOKOL_ASSERT(thread->fetched_size == 0);
-                thread->file_handle = _sfetch_file_open(path);
+                thread->file_handle = _sfetch_file_open(&ctx->file_ctx, path);
                 if (_sfetch_file_handle_valid(thread->file_handle)) {
                     thread->content_size = _sfetch_file_size(thread->file_handle);
                 } else {
@@ -2593,17 +2679,20 @@ SOKOL_API_IMPL void sfetch_setup(const sfetch_desc_t* desc_) {
     ctx->desc = desc;
     ctx->setup = true;
     ctx->valid = true;
+    #if _SFETCH_PLATFORM_ANDROID
+    ctx->file_ctx.asset_manager = (AAssetManager*)ctx->desc.android.asset_manager;
+    #endif
 
-    /* replace zero-init items with default values */
+    // replace zero-init items with default values
     if (ctx->desc.num_channels > SFETCH_MAX_CHANNELS) {
         ctx->desc.num_channels = SFETCH_MAX_CHANNELS;
         _SFETCH_WARN(CLAMPING_NUM_CHANNELS_TO_MAX_CHANNELS);
     }
 
-    /* setup the global request item pool */
+    // setup the global request item pool
     ctx->valid &= _sfetch_pool_init(&ctx->pool, ctx->desc.max_requests);
 
-    /* setup IO channels (one thread per channel) */
+    // setup IO channels (one thread per channel)
     for (uint32_t i = 0; i < ctx->desc.num_channels; i++) {
         ctx->valid &= _sfetch_channel_init(&ctx->chn[i], ctx, ctx->desc.max_requests, ctx->desc.num_lanes, _sfetch_request_handler);
     }
