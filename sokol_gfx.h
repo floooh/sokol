@@ -6671,12 +6671,6 @@ inline void sg_copy_image_to_image(const sg_copy_image_to_image_desc& desc) { re
 #endif
 #endif // SOKOL_GFX_INCLUDED
 
-// ██ ███    ███ ██████  ██      ███████ ███    ███ ███████ ███    ██ ████████  █████  ████████ ██  ██████  ███    ██
-// ██ ████  ████ ██   ██ ██      ██      ████  ████ ██      ████   ██    ██    ██   ██    ██    ██ ██    ██ ████   ██
-// ██ ██ ████ ██ ██████  ██      █████   ██ ████ ██ █████   ██ ██  ██    ██    ███████    ██    ██ ██    ██ ██ ██  ██
-// ██ ██  ██  ██ ██      ██      ██      ██  ██  ██ ██      ██  ██ ██    ██    ██   ██    ██    ██ ██    ██ ██  ██ ██
-// ██ ██      ██ ██      ███████ ███████ ██      ██ ███████ ██   ████    ██    ██   ██    ██    ██  ██████  ██   ████
-//
 // >>implementation
 #ifdef SOKOL_GFX_IMPL
 #define SOKOL_GFX_IMPL_INCLUDED (1)
@@ -7367,12 +7361,6 @@ inline void sg_copy_image_to_image(const sg_copy_image_to_image_desc& desc) { re
     #endif
 #endif
 
-// ███████ ████████ ██████  ██    ██  ██████ ████████ ███████
-// ██         ██    ██   ██ ██    ██ ██         ██    ██
-// ███████    ██    ██████  ██    ██ ██         ██    ███████
-//      ██    ██    ██   ██ ██    ██ ██         ██         ██
-// ███████    ██    ██   ██  ██████   ██████    ██    ███████
-//
 // >>structs
 
 typedef struct { int x, y, w, h; } _sg_recti_t;
@@ -8642,12 +8630,6 @@ typedef struct {
 } _sg_state_t;
 static _sg_state_t _sg;
 
-// ██       ██████   ██████   ██████  ██ ███    ██  ██████
-// ██      ██    ██ ██       ██       ██ ████   ██ ██
-// ██      ██    ██ ██   ███ ██   ███ ██ ██ ██  ██ ██   ███
-// ██      ██    ██ ██    ██ ██    ██ ██ ██  ██ ██ ██    ██
-// ███████  ██████   ██████   ██████  ██ ██   ████  ██████
-//
 // >>logging
 #if defined(SOKOL_DEBUG)
 #define _SG_LOGITEM_XMACRO(item,msg) #item ": " msg,
@@ -8682,12 +8664,6 @@ static void _sg_log(sg_log_item log_item, uint32_t log_level, const char* msg, u
     }
 }
 
-// ███    ███ ███████ ███    ███  ██████  ██████  ██    ██
-// ████  ████ ██      ████  ████ ██    ██ ██   ██  ██  ██
-// ██ ████ ██ █████   ██ ████ ██ ██    ██ ██████    ████
-// ██  ██  ██ ██      ██  ██  ██ ██    ██ ██   ██    ██
-// ██      ██ ███████ ██      ██  ██████  ██   ██    ██
-//
 // >>memory
 
 _SOKOL_PRIVATE int _sg_roundup_pow2(int val, int round_to) {
@@ -8779,12 +8755,6 @@ _SOKOL_PRIVATE void _sg_strcpy(_sg_str_t* dst, const char* src) {
     }
 }
 
-// ██████   ██████   ██████  ██
-// ██   ██ ██    ██ ██    ██ ██
-// ██████  ██    ██ ██    ██ ██
-// ██      ██    ██ ██    ██ ██
-// ██       ██████   ██████  ███████
-//
 // >>pool
 _SOKOL_PRIVATE void _sg_pool_init(_sg_pool_t* pool, int num) {
     SOKOL_ASSERT(pool && (num >= 1));
@@ -9085,12 +9055,6 @@ _SOKOL_PRIVATE _sg_view_t* _sg_lookup_view(uint32_t view_id) {
     return 0;
 }
 
-// ████████ ██████   █████   ██████ ██   ██
-//    ██    ██   ██ ██   ██ ██      ██  ██
-//    ██    ██████  ███████ ██      █████
-//    ██    ██   ██ ██   ██ ██      ██  ██
-//    ██    ██   ██ ██   ██  ██████ ██   ██
-//
 // >>track
 _SOKOL_PRIVATE void _sg_track_init(_sg_track_t* track, int num_slots) {
     SOKOL_ASSERT(track && (num_slots > 0));
@@ -9165,12 +9129,6 @@ _SOKOL_PRIVATE void _sg_track_remove(_sg_track_t* track, uint32_t id) {
     }
 }
 
-// ██████  ███████ ███████ ███████
-// ██   ██ ██      ██      ██
-// ██████  █████   █████   ███████
-// ██   ██ ██      ██           ██
-// ██   ██ ███████ ██      ███████
-//
 // >>refs
 _SOKOL_PRIVATE _sg_sref_t _sg_sref(const _sg_slot_t* slot) {
     _SG_STRUCT(_sg_sref_t, sref);
@@ -9305,12 +9263,6 @@ _SG_IMPL_RES_PTR_OR_NULL(_sg_shader_ref_ptr_or_null, _sg_shader_ref_t, _sg_shade
 _SG_IMPL_RES_PTR_OR_NULL(_sg_pipeline_ref_ptr_or_null, _sg_pipeline_ref_t, _sg_pipeline_t)
 _SG_IMPL_RES_PTR_OR_NULL(_sg_view_ref_ptr_or_null, _sg_view_ref_t, _sg_view_t)
 
-// ██   ██ ███████ ██      ██████  ███████ ██████  ███████
-// ██   ██ ██      ██      ██   ██ ██      ██   ██ ██
-// ███████ █████   ██      ██████  █████   ██████  ███████
-// ██   ██ ██      ██      ██      ██      ██   ██      ██
-// ██   ██ ███████ ███████ ██      ███████ ██   ██ ███████
-//
 // >>helpers
 
 // helper macros
@@ -10395,12 +10347,6 @@ _SOKOL_PRIVATE sg_pass_action _sg_pass_action_defaults(const sg_pass_action* act
     return res;
 }
 
-// ██████  ██    ██ ███    ███ ███    ███ ██    ██     ██████   █████   ██████ ██   ██ ███████ ███    ██ ██████
-// ██   ██ ██    ██ ████  ████ ████  ████  ██  ██      ██   ██ ██   ██ ██      ██  ██  ██      ████   ██ ██   ██
-// ██   ██ ██    ██ ██ ████ ██ ██ ████ ██   ████       ██████  ███████ ██      █████   █████   ██ ██  ██ ██   ██
-// ██   ██ ██    ██ ██  ██  ██ ██  ██  ██    ██        ██   ██ ██   ██ ██      ██  ██  ██      ██  ██ ██ ██   ██
-// ██████   ██████  ██      ██ ██      ██    ██        ██████  ██   ██  ██████ ██   ██ ███████ ██   ████ ██████
-//
 // >>dummy backend
 #if defined(SOKOL_DUMMY_BACKEND)
 
@@ -10644,13 +10590,8 @@ _SOKOL_PRIVATE void _sg_dummy_copy_image_to_image(_sg_image_t* src_img, _sg_imag
     _SOKOL_UNUSED(desc);
 }
 
-//  ██████  ██████  ███████ ███    ██  ██████  ██          ██████   █████   ██████ ██   ██ ███████ ███    ██ ██████
-// ██    ██ ██   ██ ██      ████   ██ ██       ██          ██   ██ ██   ██ ██      ██  ██  ██      ████   ██ ██   ██
-// ██    ██ ██████  █████   ██ ██  ██ ██   ███ ██          ██████  ███████ ██      █████   █████   ██ ██  ██ ██   ██
-// ██    ██ ██      ██      ██  ██ ██ ██    ██ ██          ██   ██ ██   ██ ██      ██  ██  ██      ██  ██ ██ ██   ██
-//  ██████  ██      ███████ ██   ████  ██████  ███████     ██████  ██   ██  ██████ ██   ██ ███████ ██   ████ ██████
-//
 // >>opengl backend
+// >>gl backend
 #elif defined(_SOKOL_ANY_GL)
 
 // optional GL loader for win32
@@ -14356,12 +14297,6 @@ _SOKOL_PRIVATE void _sg_gl_copy_image_to_image(_sg_image_t* src_img, _sg_image_t
     _SG_GL_CHECK_ERROR();
 }
 
-// ██████  ██████  ██████   ██  ██     ██████   █████   ██████ ██   ██ ███████ ███    ██ ██████
-// ██   ██      ██ ██   ██ ███ ███     ██   ██ ██   ██ ██      ██  ██  ██      ████   ██ ██   ██
-// ██   ██  █████  ██   ██  ██  ██     ██████  ███████ ██      █████   █████   ██ ██  ██ ██   ██
-// ██   ██      ██ ██   ██  ██  ██     ██   ██ ██   ██ ██      ██  ██  ██      ██  ██ ██ ██   ██
-// ██████  ██████  ██████   ██  ██     ██████  ██   ██  ██████ ██   ██ ███████ ██   ████ ██████
-//
 // >>d3d11 backend
 #elif defined(SOKOL_D3D11)
 
@@ -17016,12 +16951,6 @@ _SOKOL_PRIVATE void _sg_d3d11_copy_image_to_image(_sg_image_t* src_img, _sg_imag
     }
 }
 
-// ███    ███ ███████ ████████  █████  ██          ██████   █████   ██████ ██   ██ ███████ ███    ██ ██████
-// ████  ████ ██         ██    ██   ██ ██          ██   ██ ██   ██ ██      ██  ██  ██      ████   ██ ██   ██
-// ██ ████ ██ █████      ██    ███████ ██          ██████  ███████ ██      █████   █████   ██ ██  ██ ██   ██
-// ██  ██  ██ ██         ██    ██   ██ ██          ██   ██ ██   ██ ██      ██  ██  ██      ██  ██ ██ ██   ██
-// ██      ██ ███████    ██    ██   ██ ███████     ██████  ██   ██  ██████ ██   ██ ███████ ██   ████ ██████
-//
 // >>metal backend
 #elif defined(SOKOL_METAL)
 #pragma clang diagnostic push
@@ -19539,12 +19468,6 @@ _SOKOL_PRIVATE void _sg_mtl_pop_debug_group(void) {
 
 #pragma clang diagnostic pop // Intel Mac deprecations
 
-// ██     ██ ███████ ██████   ██████  ██████  ██    ██     ██████   █████   ██████ ██   ██ ███████ ███    ██ ██████
-// ██     ██ ██      ██   ██ ██       ██   ██ ██    ██     ██   ██ ██   ██ ██      ██  ██  ██      ████   ██ ██   ██
-// ██  █  ██ █████   ██████  ██   ███ ██████  ██    ██     ██████  ███████ ██      █████   █████   ██ ██  ██ ██   ██
-// ██ ███ ██ ██      ██   ██ ██    ██ ██      ██    ██     ██   ██ ██   ██ ██      ██  ██  ██      ██  ██ ██ ██   ██
-//  ███ ███  ███████ ██████   ██████  ██       ██████      ██████  ██   ██  ██████ ██   ██ ███████ ██   ████ ██████
-//
 // >>webgpu
 // >>wgpu
 #elif defined(SOKOL_WGPU)
@@ -21905,12 +21828,6 @@ _SOKOL_PRIVATE void _sg_wgpu_copy_image_to_image(_sg_image_t* src_img, _sg_image
     wgpuCommandEncoderCopyTextureToTexture(_sg.wgpu.cmd_enc, &wgpu_src_info, &wgpu_dst_info, &wgpu_copy_size);
 }
 
-// ██    ██ ██    ██ ██      ██   ██  █████  ███    ██     ██████   █████   ██████ ██   ██ ███████ ███    ██ ██████
-// ██    ██ ██    ██ ██      ██  ██  ██   ██ ████   ██     ██   ██ ██   ██ ██      ██  ██  ██      ████   ██ ██   ██
-// ██    ██ ██    ██ ██      █████   ███████ ██ ██  ██     ██████  ███████ ██      █████   █████   ██ ██  ██ ██   ██
-//  ██  ██  ██    ██ ██      ██  ██  ██   ██ ██  ██ ██     ██   ██ ██   ██ ██      ██  ██  ██      ██  ██ ██ ██   ██
-//   ████    ██████  ███████ ██   ██ ██   ██ ██   ████     ██████  ██   ██  ██████ ██   ██ ███████ ██   ████ ██████
-//
 // >>vulkan
 // >>vk
 #elif defined(SOKOL_VULKAN)
@@ -25492,12 +25409,6 @@ _SOKOL_PRIVATE void _sg_vk_copy_image_to_image(_sg_image_t* src_img, _sg_image_t
 
 #endif
 
-//  ██████  ███████ ███    ██ ███████ ██████  ██  ██████     ██████   █████   ██████ ██   ██ ███████ ███    ██ ██████
-// ██       ██      ████   ██ ██      ██   ██ ██ ██          ██   ██ ██   ██ ██      ██  ██  ██      ████   ██ ██   ██
-// ██   ███ █████   ██ ██  ██ █████   ██████  ██ ██          ██████  ███████ ██      █████   █████   ██ ██  ██ ██   ██
-// ██    ██ ██      ██  ██ ██ ██      ██   ██ ██ ██          ██   ██ ██   ██ ██      ██  ██  ██      ██  ██ ██ ██   ██
-//  ██████  ███████ ██   ████ ███████ ██   ██ ██  ██████     ██████  ██   ██  ██████ ██   ██ ███████ ██   ████ ██████
-//
 // >>generic backend
 static inline void _sg_setup_backend(const sg_desc* desc) {
     #if defined(_SOKOL_ANY_GL)
@@ -26160,12 +26071,6 @@ static inline void _sg_pop_debug_group(void) {
     #endif
 }
 
-// ██    ██  █████  ██      ██ ██████   █████  ████████ ██  ██████  ███    ██
-// ██    ██ ██   ██ ██      ██ ██   ██ ██   ██    ██    ██ ██    ██ ████   ██
-// ██    ██ ███████ ██      ██ ██   ██ ███████    ██    ██ ██    ██ ██ ██  ██
-//  ██  ██  ██   ██ ██      ██ ██   ██ ██   ██    ██    ██ ██    ██ ██  ██ ██
-//   ████   ██   ██ ███████ ██ ██████  ██   ██    ██    ██  ██████  ██   ████
-//
 // >>validation
 #if defined(SOKOL_DEBUG)
 _SOKOL_PRIVATE void _sg_validate_begin(void) {
@@ -28280,12 +28185,6 @@ _SOKOL_PRIVATE bool _sg_validate_pass_attachment_limits(const sg_pass* pass) {
     return retval;
 }
 
-// ██████  ███████ ███████  ██████  ██    ██ ██████   ██████ ███████ ███████
-// ██   ██ ██      ██      ██    ██ ██    ██ ██   ██ ██      ██      ██
-// ██████  █████   ███████ ██    ██ ██    ██ ██████  ██      █████   ███████
-// ██   ██ ██           ██ ██    ██ ██    ██ ██   ██ ██      ██           ██
-// ██   ██ ███████ ███████  ██████   ██████  ██   ██  ██████ ███████ ███████
-//
 // >>resources
 _SOKOL_PRIVATE sg_buffer_usage _sg_buffer_usage_defaults(const sg_buffer_usage* usg) {
     sg_buffer_usage def = *usg;
@@ -29014,12 +28913,6 @@ _SOKOL_PRIVATE void _sg_override_portable_limits(void) {
     }
 }
 
-// ██████  ██    ██ ██████  ██      ██  ██████
-// ██   ██ ██    ██ ██   ██ ██      ██ ██
-// ██████  ██    ██ ██████  ██      ██ ██
-// ██      ██    ██ ██   ██ ██      ██ ██
-// ██       ██████  ██████  ███████ ██  ██████
-//
 // >>public
 SOKOL_API_IMPL void sg_setup(const sg_desc* desc) {
     SOKOL_ASSERT(!_sg.valid);
