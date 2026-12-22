@@ -21643,6 +21643,23 @@ _SOKOL_PRIVATE void _sg_wgpu_apply_pipeline(_sg_pipeline_t* pip) {
     }
 }
 
+_SOKOL_PRIVATE void _sg_wgpu_apply_stencil_ref(uint8_t ref) {
+    SOKOL_ASSERT(!_sg.cur_pass.is_compute);
+    SOKOL_ASSERT(_sg.wgpu.rpass_enc);
+    wgpuRenderPassEncoderSetStencilReference(_sg.wgpu.rpass_enc, ref);
+}
+
+_SOKOL_PRIVATE void _sg_wgpu_apply_blend_color(sg_color c) {
+    SOKOL_ASSERT(!_sg.cur_pass.is_compute);
+    SOKOL_ASSERT(_sg.wgpu.rpass_enc);
+    _SG_STRUCT(WGPUColor, wgpu_color);
+    wgpu_color.r = (double)c.r;
+    wgpu_color.g = (double)c.g;
+    wgpu_color.b = (double)c.b;
+    wgpu_color.a = (double)c.a;
+    wgpuRenderPassEncoderSetBlendConstant(_sg.wgpu.rpass_enc, &wgpu_color);
+}
+
 _SOKOL_PRIVATE bool _sg_wgpu_apply_bindings(_sg_bindings_ptrs_t* bnd) {
     SOKOL_ASSERT(bnd);
     bool retval = true;
