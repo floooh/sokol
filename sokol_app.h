@@ -11306,7 +11306,7 @@ _SOKOL_PRIVATE bool _sapp_android_init_egl(void) {
         return false;
     }
 
-    EGLConfig config;
+    EGLConfig config = 0;
     bool has_config = _sapp_android_choose_egl_config(display, _sapp.desc.sample_count, &config);
     if (!has_config && (_sapp.desc.sample_count > 1)) {
         // no MSAA configs (e.g. running emulator), try again without MSAA
