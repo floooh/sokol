@@ -10517,6 +10517,14 @@ _SOKOL_PRIVATE void _sg_dummy_apply_uniforms(int ub_slot, const sg_range* data) 
     _SOKOL_UNUSED(data);
 }
 
+_SOKOL_PRIVATE void _sg_dummy_apply_stencil_ref(uint8_t ref) {
+    _SOKOL_UNUSED(ref);
+}
+
+_SOKOL_PRIVATE void _sg_dummy_apply_blend_color(sg_color color) {
+    _SOKOL_UNUSED(color);
+}
+
 _SOKOL_PRIVATE void _sg_dummy_draw(int base_element, int num_elements, int num_instances, int base_vertex, int base_instance) {
     _SOKOL_UNUSED(base_element);
     _SOKOL_UNUSED(num_elements);
@@ -18862,6 +18870,22 @@ _SOKOL_PRIVATE void _sg_mtl_apply_pipeline(_sg_pipeline_t* pip) {
             _sg_stats_inc(metal.pipeline.num_set_depth_stencil_state);
         }
     }
+}
+
+_SOKOL_PRIVATE void _sg_mtl_apply_stencil_ref(uint8_t ref) {
+    SOKOL_ASSERT(!_sg.cur_pass.is_compute);
+    SOKOL_ASSERT(nil != _sg.mtl.render_cmd_encoder);
+    _sg.mtl.cache.cur_pip = _sg_sref(0);
+    [_sg.mtl.render_cmd_encoder setStencilReferenceValue:ref];
+    _sg_stats_inc(metal.pipeline.num_set_stencil_reference_value);
+}
+
+_SOKOL_PRIVATE void _sg_mtl_apply_blend_color(sg_color c) {
+    SOKOL_ASSERT(!_sg.cur_pass.is_compute);
+    SOKOL_ASSERT(nil != _sg.mtl.render_cmd_encoder);
+    _sg.mtl.cache.cur_pip = _sg_sref(0);
+    [_sg.mtl.render_cmd_encoder setBlendColorRed:c.r green:c.g blue:c.b alpha:c.a];
+    _sg_stats_inc(metal.pipeline.num_set_blend_color);
 }
 
 _SOKOL_PRIVATE int _sg_mtl_cache_buf_cmp(const _sg_mtl_cache_buf_t* item, const _sg_slot_t* slot, int active_slot, int offset) {
@@ -29954,6 +29978,12 @@ SOKOL_API_IMPL void sg_apply_stencil_ref(uint8_t ref) {
     if (!_sg_validate_apply_stencil_ref(ref)) {
         return;
     }
+    if (!_sg_pipeline_ref_alive(&_sg.cur_pip)) {
+        _sg_skipdraw_set_pip();
+    }
+    if (_sg_skipdraw_pip()) {
+        return;
+    }
     _sg_apply_stencil_ref(ref);
 }
 
@@ -29961,10 +29991,16 @@ SOKOL_API_IMPL void sg_apply_blend_color(sg_color color) {
     SOKOL_ASSERT(_sg.valid);
     _sg_stats_inc(num_apply_blend_color);
     _SG_TRACE_ARGS(apply_blend_color, color);
-    if (_sg.cur_pass.valid) {
+    if (!_sg.cur_pass.valid) {
         return;
     }
     if (!_sg_validate_apply_blend_color(color)) {
+        return;
+    }
+    if (!_sg_pipeline_ref_alive(&_sg.cur_pip)) {
+        _sg_skipdraw_set_pip();
+    }
+    if (_sg_skipdraw_pip()) {
         return;
     }
     _sg_apply_blend_color(color);
