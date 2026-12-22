@@ -90,7 +90,7 @@
         AAssetManager pointer, for instance via sapp_android_get_asset_manager():
 
         sfetch_setup(&(sfetch_desc_t){
-            .android.asset_manager = sapp_android_get_asset_maanger(),
+            .android.asset_manager = sapp_android_get_asset_manager(),
             .logger.func = slog_func,
         });
 
