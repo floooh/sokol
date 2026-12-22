@@ -5027,6 +5027,8 @@ typedef struct sg_trace_hooks {
     void (*apply_pipeline)(sg_pipeline pip, void* user_data);
     void (*apply_bindings)(const sg_bindings* bindings, void* user_data);
     void (*apply_uniforms)(int ub_index, const sg_range* data, void* user_data);
+    void (*apply_stencil_ref)(uint8_t ref, void* user_data);
+    void (*apply_blend_color)(sg_color color, void* user_data);
     void (*draw)(int base_element, int num_elements, int num_instances, void* user_data);
     void (*draw_ex)(int base_element, int num_elements, int num_instances, int base_vertex, int base_instance, void* user_data);
     void (*draw_indirect)(sg_buffer buf, int offset, void* user_data);
@@ -5332,6 +5334,8 @@ typedef struct sg_frame_stats {
     uint32_t num_apply_viewport;
     uint32_t num_apply_scissor_rect;
     uint32_t num_apply_pipeline;
+    uint32_t num_apply_stencil_ref;
+    uint32_t num_apply_blend_color;
     uint32_t num_apply_bindings;
     uint32_t num_apply_uniforms;
     uint32_t num_draw;
@@ -5889,6 +5893,12 @@ typedef struct sg_stats {
     _SG_LOGITEM_XMACRO(VALIDATE_AU_PIPELINE_SHADER_ALIVE, "sg_apply_uniforms: shader associated with currently applied pipeline is no longer alive") \
     _SG_LOGITEM_XMACRO(VALIDATE_AU_PIPELINE_SHADER_VALID, "sg_apply_uniforms: shader associated with currently applied pipeline is not in valid state") \
     _SG_LOGITEM_XMACRO(VALIDATE_AU_SIZE, "sg_apply_uniforms: data size doesn't match declared uniform block size") \
+    _SG_LOGITEM_XMACRO(VALIDATE_ASREF_RENDERPASS_EXPECTED, "sg_apply_stencil_ref: must be called in a render pass") \
+    _SG_LOGITEM_XMACRO(VALIDATE_ASREF_NO_PIPELINE, "sg_apply_stencil_ref: must be called after sg_apply_pipeline()") \
+    _SG_LOGITEM_XMACRO(VALIDATE_ASREF_PIPELINE_ALIVE, "sg_apply_stencil_ref: currently applied pipeline object no longer alive") \
+    _SG_LOGITEM_XMACRO(VALIDATE_ABC_RENDERPASS_EXPECTED, "sg_apply_blend_color: must be called in a render pass") \
+    _SG_LOGITEM_XMACRO(VALIDATE_ABC_NO_PIPELINE, "sg_apply_blend_color: must be called after sg_apply_pipeline()") \
+    _SG_LOGITEM_XMACRO(VALIDATE_ABC_PIPELINE_ALIVE, "sg_apply_blend_color: currently applied pipeline object no longer alive") \
     _SG_LOGITEM_XMACRO(VALIDATE_DRAW_RENDERPASS_EXPECTED, "sg_draw: must be called in a render pass") \
     _SG_LOGITEM_XMACRO(VALIDATE_DRAW_BASEELEMENT_GE_ZERO, "sg_draw: base_element cannot be < 0") \
     _SG_LOGITEM_XMACRO(VALIDATE_DRAW_NUMELEMENTS_GE_ZERO, "sg_draw: num_elements cannot be < 0") \
@@ -6333,6 +6343,8 @@ SOKOL_GFX_API_DECL void sg_apply_scissor_rectf(float x, float y, float width, fl
 SOKOL_GFX_API_DECL void sg_apply_pipeline(sg_pipeline pip);
 SOKOL_GFX_API_DECL void sg_apply_bindings(const sg_bindings* bindings);
 SOKOL_GFX_API_DECL void sg_apply_uniforms(int ub_slot, const sg_range* data);
+SOKOL_GFX_API_DECL void sg_apply_stencil_ref(uint8_t ref);
+SOKOL_GFX_API_DECL void sg_apply_blend_color(sg_color color);
 SOKOL_GFX_API_DECL void sg_draw(int base_element, int num_elements, int num_instances);
 SOKOL_GFX_API_DECL void sg_draw_ex(int base_element, int num_elements, int num_instances, int base_vertex, int base_instance);
 SOKOL_GFX_API_DECL void sg_draw_indirect(sg_buffer buf, int offset);
@@ -25806,6 +25818,42 @@ static inline void _sg_apply_uniforms(int ub_slot, const sg_range* data) {
     #endif
 }
 
+static inline void _sg_apply_stencil_ref(uint8_t ref) {
+    #if defined(_SOKOL_ANY_GL)
+    _sg_gl_apply_stencil_ref(ref);
+    #elif defined(SOKOL_METAL)
+    _sg_mtl_apply_stencil_ref(ref);
+    #elif defined(SOKOL_D3D11)
+    _sg_d3d11_apply_stencil_ref(ref);
+    #elif defined(SOKOL_WGPU)
+    _sg_wgpu_apply_stencil_ref(ref);
+    #elif defined(SOKOL_VULKAN)
+    _sg_vk_apply_stencil_ref(ref);
+    #elif defined(SOKOL_DUMMY_BACKEND)
+    _sg_dummy_apply_stencil_ref(ref);
+    #else
+    #error("INVALID BACKEND");
+    #endif
+}
+
+static inline void _sg_apply_blend_color(sg_color color) {
+    #if defined(_SOKOL_ANY_GL)
+    _sg_gl_apply_blend_color(color);
+    #elif defined(SOKOL_METAL)
+    _sg_mtl_apply_blend_color(color);
+    #elif defined(SOKOL_D3D11)
+    _sg_d3d11_apply_blend_color(color);
+    #elif defined(SOKOL_WGPU)
+    _sg_wgpu_apply_blend_color(color);
+    #elif defined(SOKOL_VULKAN)
+    _sg_vk_apply_blend_color(color);
+    #elif defined(SOKOL_DUMMY_BACKEND)
+    _sg_dummy_apply_blend_color(color);
+    #else
+    #error("INVALID BACKEND");
+    #endif
+}
+
 static inline void _sg_draw(int base_element, int num_elements, int num_instances, int base_vertex, int base_instance) {
     #if defined(_SOKOL_ANY_GL)
     _sg_gl_draw(base_element, num_elements, num_instances, base_vertex, base_instance);
@@ -27558,6 +27606,44 @@ _SOKOL_PRIVATE bool _sg_validate_apply_uniforms(int ub_slot, const sg_range* dat
                 }
             }
         }
+        return _sg_validate_end();
+    #endif
+}
+
+_SOKOL_PRIVATE bool _sg_validate_apply_stencil_ref(uint8_t ref) {
+    _SOKOL_UNUSED(ref);
+    #if !defined(SOKOL_DEBUG)
+        return true;
+    #else
+        if (_sg.desc.disable_validation) {
+            return true;
+        }
+        const _sg_pipeline_ref_t* pip_ref = &_sg.cur_pip;
+        const bool pip_null = _sg_pipeline_ref_null(pip_ref);
+        const bool pip_alive = _sg_pipeline_ref_alive(pip_ref);
+        _sg_validate_begin();
+        _SG_VALIDATE(_sg.cur_pass.in_pass && !_sg.cur_pass.is_compute, VALIDATE_ASREF_RENDERPASS_EXPECTED);
+        _SG_VALIDATE(!pip_null, VALIDATE_ASREF_NO_PIPELINE);
+        _SG_VALIDATE(pip_alive, VALIDATE_ASREF_PIPELINE_ALIVE);
+        return _sg_validate_end();
+    #endif
+}
+
+_SOKOL_PRIVATE bool _sg_validate_apply_blend_color(sg_color color) {
+    _SOKOL_UNUSED(color);
+    #if !defined(SOKOL_DEBUG)
+        return true;
+    #else
+        if (_sg.desc.disable_validation) {
+            return true;
+        }
+        const _sg_pipeline_ref_t* pip_ref = &_sg.cur_pip;
+        const bool pip_null = _sg_pipeline_ref_null(pip_ref);
+        const bool pip_alive = _sg_pipeline_ref_alive(pip_ref);
+        _sg_validate_begin();
+        _SG_VALIDATE(_sg.cur_pass.in_pass && !_sg.cur_pass.is_compute, VALIDATE_ABC_RENDERPASS_EXPECTED);
+        _SG_VALIDATE(!pip_null, VALIDATE_ABC_NO_PIPELINE);
+        _SG_VALIDATE(pip_alive, VALIDATE_ABC_PIPELINE_ALIVE);
         return _sg_validate_end();
     #endif
 }
@@ -29856,6 +29942,32 @@ SOKOL_API_IMPL void sg_apply_uniforms(int ub_slot, const sg_range* data) {
         return;
     }
     _sg_apply_uniforms(ub_slot, data);
+}
+
+SOKOL_API_IMPL void sg_apply_stencil_ref(uint8_t ref) {
+    SOKOL_ASSERT(_sg.valid);
+    _sg_stats_inc(num_apply_stencil_ref);
+    _SG_TRACE_ARGS(apply_stencil_ref, ref);
+    if (!_sg.cur_pass.valid) {
+        return;
+    }
+    if (!_sg_validate_apply_stencil_ref(ref)) {
+        return;
+    }
+    _sg_apply_stencil_ref(ref);
+}
+
+SOKOL_API_IMPL void sg_apply_blend_color(sg_color color) {
+    SOKOL_ASSERT(_sg.valid);
+    _sg_stats_inc(num_apply_blend_color);
+    _SG_TRACE_ARGS(apply_blend_color, color);
+    if (_sg.cur_pass.valid) {
+        return;
+    }
+    if (!_sg_validate_apply_blend_color(color)) {
+        return;
+    }
+    _sg_apply_blend_color(color);
 }
 
 _SOKOL_PRIVATE bool _sg_check_skip_draw(int num_elements, int num_instances) {
