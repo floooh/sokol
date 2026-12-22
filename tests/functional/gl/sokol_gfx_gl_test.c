@@ -33,6 +33,7 @@
 //    - Pass begin/end (swapchain, offscreen, MSAA) _sg_gl_begin_pass / _sg_gl_end_pass
 //    - Draw / dispatch                             _sg_gl_draw / _sg_gl_dispatch
 //    - Draw / dispatch indirect                    _sg_gl_draw_indirect / _sg_gl_dispatch_indirect
+//    - Dynamic stencil ref and blend color         _sg_gl_apply_stencil_ref / _sg_gl_apply_blend_color
 //    - Indirect bind points in the state cache     _sg_gl_cache_bind_buffer / _sg_gl_cache_clear_buffer_bindings
 //    - Resource writes (transient / unsealed)      _sg_gl_write_* / _sg_gl_write_miplevel_data
 //    - Resource copies                             _sg_gl_copy_buffer_to_buffer / _sg_gl_copy_buffer_to_image
@@ -4819,6 +4820,241 @@ UTEST(sokol_gfx_gl, indirect_buffer_rejected_without_compute) {
     teardown();
 }
 #endif
+
+//------------------------------------------------------------------------------
+//  dynamic render state: sg_apply_stencil_ref() / sg_apply_blend_color()
+//------------------------------------------------------------------------------
+static sg_pipeline make_stencil_pipeline(sg_shader shd, bool enabled, uint8_t ref) {
+    return sg_make_pipeline(&(sg_pipeline_desc){
+        .shader = shd,
+        .stencil = {
+            .enabled = enabled,
+            .front.compare = SG_COMPAREFUNC_EQUAL,
+            .back.compare = SG_COMPAREFUNC_NOT_EQUAL,
+            .read_mask = 0x0F,
+            .ref = ref,
+        },
+    });
+}
+
+static bool stencil_ref_is(GLint ref) {
+    const gl_mock_render_state_t* rs = gl_mock_render_state();
+    return (rs->stencil_front.ref == ref) && (rs->stencil_back.ref == ref);
+}
+
+static bool blend_color_is(sg_color c) {
+    const GLfloat* bc = gl_mock_render_state()->blend_color;
+    return (bc[0] == c.r) && (bc[1] == c.g) && (bc[2] == c.b) && (bc[3] == c.a);
+}
+
+UTEST(sokol_gfx_gl, apply_stencil_ref) {
+    setup();
+    sg_shader shd = make_test_shader();
+    sg_pipeline pip = make_stencil_pipeline(shd, true, 3);
+    sg_begin_pass(&(sg_pass){ .swapchain = test_swapchain });
+    sg_apply_pipeline(pip);
+    T(stencil_ref_is(3));
+    // only the stencil func changes, with the compare funcs and read mask of the pipeline
+    gl_mock_clear_calls();
+    sg_apply_stencil_ref(0x42);
+    T(stencil_ref_is(0x42));
+    const gl_mock_render_state_t* rs = gl_mock_render_state();
+    T(rs->stencil_front.func == GL_EQUAL);
+    T(rs->stencil_back.func == GL_NOTEQUAL);
+    T(rs->stencil_front.mask == 0x0F);
+    T(rs->stencil_back.mask == 0x0F);
+    T(gl_mock_is_enabled(GL_STENCIL_TEST));
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glStencilFuncSeparate) == 2);
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glStencilOpSeparate) == 0);
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glStencilMask) == 0);
+    // the same value again is filtered by the state cache
+    gl_mock_clear_calls();
+    sg_apply_stencil_ref(0x42);
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glStencilFuncSeparate) == 0);
+    // the same pipeline again restores the ref of the pipeline
+    sg_apply_pipeline(pip);
+    T(stencil_ref_is(3));
+    gl_mock_clear_calls();
+    sg_apply_stencil_ref(3);
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glStencilFuncSeparate) == 0);
+    sg_end_pass();
+    sg_commit();
+    sg_destroy_pipeline(pip);
+    sg_destroy_shader(shd);
+    T(no_errors());
+    teardown();
+}
+
+// the state cache must match the GL state after sg_apply_stencil_ref(),
+// also with a pipeline which has the stencil test disabled
+UTEST(sokol_gfx_gl, apply_stencil_ref_state_cache) {
+    setup();
+    sg_shader shd = make_test_shader();
+    sg_pipeline pip_off = make_stencil_pipeline(shd, false, 0);
+    sg_pipeline pip_0 = make_stencil_pipeline(shd, true, 0);
+    sg_pipeline pip_5 = make_stencil_pipeline(shd, true, 5);
+    sg_begin_pass(&(sg_pass){ .swapchain = test_swapchain });
+    sg_apply_pipeline(pip_off);
+    sg_apply_stencil_ref(5);
+    T(!gl_mock_is_enabled(GL_STENCIL_TEST));
+    T(stencil_ref_is(5));
+    sg_apply_pipeline(pip_5);
+    T(gl_mock_is_enabled(GL_STENCIL_TEST));
+    T(stencil_ref_is(5));
+    sg_apply_pipeline(pip_0);
+    T(stencil_ref_is(0));
+    sg_apply_stencil_ref(5);
+    T(stencil_ref_is(5));
+    sg_apply_pipeline(pip_5);
+    T(stencil_ref_is(5));
+    sg_apply_stencil_ref(0);
+    T(stencil_ref_is(0));
+    sg_apply_pipeline(pip_0);
+    T(stencil_ref_is(0));
+    sg_end_pass();
+    sg_commit();
+    sg_destroy_pipeline(pip_off);
+    sg_destroy_pipeline(pip_0);
+    sg_destroy_pipeline(pip_5);
+    sg_destroy_shader(shd);
+    T(no_errors());
+    teardown();
+}
+
+UTEST(sokol_gfx_gl, apply_blend_color) {
+    setup();
+    const sg_color c0 = { 0.1f, 0.2f, 0.3f, 0.4f };
+    const sg_color c1 = { 0.5f, 0.6f, 0.7f, 0.8f };
+    sg_shader shd = make_test_shader();
+    sg_pipeline pip0 = sg_make_pipeline(&(sg_pipeline_desc){ .shader = shd, .blend_color = c0 });
+    sg_pipeline pip1 = sg_make_pipeline(&(sg_pipeline_desc){ .shader = shd, .blend_color = c1 });
+    sg_begin_pass(&(sg_pass){ .swapchain = test_swapchain });
+    sg_apply_pipeline(pip0);
+    T(blend_color_is(c0));
+    gl_mock_clear_calls();
+    sg_apply_blend_color(c1);
+    T(blend_color_is(c1));
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glBlendColor) == 1);
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glBlendFuncSeparate) == 0);
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glBlendEquationSeparate) == 0);
+    // the same value again is filtered by the state cache
+    gl_mock_clear_calls();
+    sg_apply_blend_color(c1);
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glBlendColor) == 0);
+    // the same pipeline again restores the blend color of the pipeline
+    sg_apply_pipeline(pip0);
+    T(blend_color_is(c0));
+    // a pipeline with the current blend color
+    sg_apply_blend_color(c1);
+    gl_mock_clear_calls();
+    sg_apply_pipeline(pip1);
+    T(blend_color_is(c1));
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glBlendColor) == 0);
+    sg_end_pass();
+    sg_commit();
+    sg_destroy_pipeline(pip0);
+    sg_destroy_pipeline(pip1);
+    sg_destroy_shader(shd);
+    T(no_errors());
+    teardown();
+}
+
+// without color attachments the blend color is not applied
+UTEST(sokol_gfx_gl, apply_blend_color_depth_only) {
+    setup();
+    const sg_color c0 = { 0.1f, 0.2f, 0.3f, 0.4f };
+    const sg_color c1 = { 0.5f, 0.6f, 0.7f, 0.8f };
+    sg_image depth_img = sg_make_image(&(sg_image_desc){
+        .width = 64, .height = 64, .pixel_format = SG_PIXELFORMAT_DEPTH_STENCIL,
+        .usage.depth_stencil_attachment = true,
+    });
+    sg_view depth_v = sg_make_view(&(sg_view_desc){ .depth_stencil_attachment.image = depth_img });
+    sg_shader shd = make_test_shader();
+    sg_pipeline pip = sg_make_pipeline(&(sg_pipeline_desc){
+        .shader = shd,
+        .colors[0].pixel_format = SG_PIXELFORMAT_NONE,
+        .blend_color = c0,
+    });
+    T(sg_query_pipeline_state(pip) == SG_RESOURCESTATE_VALID);
+    sg_begin_pass(&(sg_pass){ .attachments.depth_stencil = depth_v });
+    gl_mock_clear_calls();
+    sg_apply_pipeline(pip);
+    sg_apply_blend_color(c1);
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glBlendColor) == 0);
+    sg_end_pass();
+    sg_commit();
+    sg_destroy_pipeline(pip);
+    sg_destroy_shader(shd);
+    sg_destroy_view(depth_v);
+    sg_destroy_image(depth_img);
+    T(no_errors());
+    teardown();
+}
+
+// calls which fail validation or are skipped don't reach the GL backend
+UTEST(sokol_gfx_gl, apply_stencil_ref_blend_color_validation_skips_backend) {
+    setup();
+    sg_shader shd = make_test_shader();
+    sg_pipeline pip = make_stencil_pipeline(shd, true, 3);
+    sg_pipeline failed_pip = sg_alloc_pipeline();
+    sg_fail_pipeline(failed_pip);
+    gl_mock_clear_calls();
+    // outside a pass
+    sg_apply_stencil_ref(1);
+    sg_apply_blend_color((sg_color){ 1.0f, 1.0f, 1.0f, 1.0f });
+    T(no_errors());
+    sg_begin_pass(&(sg_pass){ .swapchain = test_swapchain });
+    gl_mock_clear_calls();
+    // no pipeline applied
+    sg_apply_stencil_ref(1);
+    T(logged(SG_LOGITEM_VALIDATE_ASREF_NO_PIPELINE));
+    sg_apply_blend_color((sg_color){ 1.0f, 1.0f, 1.0f, 1.0f });
+    T(logged(SG_LOGITEM_VALIDATE_ABC_NO_PIPELINE));
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glStencilFuncSeparate) == 0);
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glBlendColor) == 0);
+    // a failed pipeline after a valid pipeline
+    sg_apply_pipeline(pip);
+    sg_apply_pipeline(failed_pip);
+    reset_log();
+    gl_mock_clear_calls();
+    sg_apply_stencil_ref(2);
+    sg_apply_blend_color((sg_color){ 1.0f, 1.0f, 1.0f, 1.0f });
+    T(no_errors());
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glStencilFuncSeparate) == 0);
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glBlendColor) == 0);
+    // a destroyed pipeline
+    sg_apply_pipeline(pip);
+    sg_destroy_pipeline(pip);
+    gl_mock_clear_calls();
+    sg_apply_stencil_ref(2);
+    T(logged(SG_LOGITEM_VALIDATE_ASREF_PIPELINE_ALIVE));
+    sg_apply_blend_color((sg_color){ 1.0f, 1.0f, 1.0f, 1.0f });
+    T(logged(SG_LOGITEM_VALIDATE_ABC_PIPELINE_ALIVE));
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glStencilFuncSeparate) == 0);
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glBlendColor) == 0);
+    sg_end_pass();
+    #if TEST_HAS_COMPUTE
+    // in a compute pass
+    sg_pipeline cpip = sg_make_pipeline(&(sg_pipeline_desc){
+        .shader = sg_make_shader(&(sg_shader_desc){ .compute_func.source = "cs" }),
+        .compute = true,
+    });
+    sg_begin_pass(&(sg_pass){ .compute = true });
+    sg_apply_pipeline(cpip);
+    reset_log();
+    gl_mock_clear_calls();
+    sg_apply_stencil_ref(2);
+    T(logged(SG_LOGITEM_VALIDATE_ASREF_RENDERPASS_EXPECTED));
+    sg_apply_blend_color((sg_color){ 1.0f, 1.0f, 1.0f, 1.0f });
+    T(logged(SG_LOGITEM_VALIDATE_ABC_RENDERPASS_EXPECTED));
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glStencilFuncSeparate) == 0);
+    T(gl_mock_count_calls(GL_MOCK_FUNC_glBlendColor) == 0);
+    sg_end_pass();
+    #endif
+    sg_commit();
+    sg_destroy_shader(shd);
+    teardown();
+}
 
 //------------------------------------------------------------------------------
 //  no-leaks full lifecycle
