@@ -387,8 +387,9 @@
 
         const void* sapp_android_get_native_activity(void);
         const void* sapp_android_get_native_window(void);
-            On Android, get the native activity ANativeActivity pointer,
-            or native window ANativeWindow pointer, otherwise a null pointer.
+        const void* sapp_android_get_asset_manager(void);
+            On Android, get the native activity ANativeActivity, ANativeWindow
+            or AAssetManager pointers, otherwise a null pointer.
 
     --- Implement the frame-callback function, this function will be called
         on the same thread as the init callback, but might be on a different
@@ -1856,6 +1857,8 @@ typedef struct sapp_allocator {
     _SAPP_LOGITEM_XMACRO(ANDROID_NATIVE_ACTIVITY_CREATE_SUCCESS, "NativeActivity successfully created") \
     _SAPP_LOGITEM_XMACRO(ANDROID_CHOREOGRAPHER_ENABLED, "Choreographer frame loop enabled") \
     _SAPP_LOGITEM_XMACRO(ANDROID_CHOREOGRAPHER_UNAVAILABLE, "Choreographer unavailable, using poll loop") \
+    _SAPP_LOGITEM_XMACRO(ANDROID_EGL_NO_MSAA_CONFIGS, "eglChooseConfig() returned no MSAA configs, falling back to sample_count=1") \
+    _SAPP_LOGITEM_XMACRO(ANDROID_EGL_NO_CONFIGS, "eglChooseConfig() returned no configs") \
     _SAPP_LOGITEM_XMACRO(WGPU_DEVICE_LOST, "wgpu: device lost") \
     _SAPP_LOGITEM_XMACRO(WGPU_DEVICE_LOG, "wgpu: device log") \
     _SAPP_LOGITEM_XMACRO(WGPU_DEVICE_UNCAPTURED_ERROR, "wgpu: uncaptured error") \
@@ -2350,6 +2353,8 @@ SOKOL_APP_API_DECL const void* sapp_x11_get_display(void);
 SOKOL_APP_API_DECL const void* sapp_android_get_native_activity(void);
 /* Android: get native window handle */
 SOKOL_APP_API_DECL const void* sapp_android_get_native_window(void);
+/* Android: get AAssetManager handle of the native activity */
+SOKOL_APP_API_DECL const void* sapp_android_get_asset_manager(void);
 
 
 #ifdef __cplusplus
@@ -11226,7 +11231,69 @@ _SOKOL_PRIVATE void _sapp_win32_destroy_custom_mouse_cursor(sapp_mouse_cursor cu
 //>>android
 #if defined(_SAPP_ANDROID)
 
-// android loop thread
+// returns false if no matching EGL config exists
+_SOKOL_PRIVATE bool _sapp_android_choose_egl_config(EGLDisplay display, int sample_count, EGLConfig* out_config) {
+    SOKOL_ASSERT(out_config);
+
+    // FIXME: composite mode is not fully supported yet
+    bool wants_alpha = _sapp.desc.composite_mode != SAPP_COMPOSITEMODE_OPAQUE;
+    bool wants_msaa = sample_count > 1;
+    bool wants_depth = _sapp.desc.depth_format != SAPP_PIXELFORMAT_NONE;
+    bool wants_stencil = _sapp.desc.depth_format == SAPP_PIXELFORMAT_DEPTH_STENCIL;
+
+    EGLint egl_samples = wants_msaa ? sample_count : 0;
+    EGLint egl_sample_buffers = wants_msaa ? 1 : 0;
+    EGLint egl_alpha_size = wants_alpha ? 8 : 0;
+    EGLint egl_depth_size = wants_depth ? 24 : 0;
+    EGLint egl_stencil_size = wants_stencil ? 8 : 0;
+    const EGLint cfg_attributes[] = {
+        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+        EGL_RED_SIZE, 8,
+        EGL_GREEN_SIZE, 8,
+        EGL_BLUE_SIZE, 8,
+        EGL_ALPHA_SIZE, egl_alpha_size,
+        EGL_DEPTH_SIZE, egl_depth_size,
+        EGL_STENCIL_SIZE, egl_stencil_size,
+        EGL_SAMPLE_BUFFERS, egl_sample_buffers,
+        EGL_SAMPLES, egl_samples,
+        EGL_NONE,
+    };
+    EGLConfig available_cfgs[32];
+    EGLint cfg_count = 0;
+    if (!eglChooseConfig(display, cfg_attributes, available_cfgs, 32, &cfg_count)) {
+        return false;
+    }
+    if (0 == cfg_count) {
+        return false;
+    }
+    SOKOL_ASSERT(cfg_count <= 32);
+
+    // find config with 8-bit rgb buffer if available, ndk sample does not trust egl spec
+    *out_config = available_cfgs[0];
+    for (int i = 0; i < cfg_count; ++i) {
+        EGLConfig c = available_cfgs[i];
+        EGLint r, g, b, a, d, s, n;
+        if (eglGetConfigAttrib(display, c, EGL_RED_SIZE, &r) == EGL_TRUE &&
+            eglGetConfigAttrib(display, c, EGL_GREEN_SIZE, &g) == EGL_TRUE &&
+            eglGetConfigAttrib(display, c, EGL_BLUE_SIZE, &b) == EGL_TRUE &&
+            eglGetConfigAttrib(display, c, EGL_ALPHA_SIZE, &a) == EGL_TRUE &&
+            eglGetConfigAttrib(display, c, EGL_DEPTH_SIZE, &d) == EGL_TRUE &&
+            eglGetConfigAttrib(display, c, EGL_STENCIL_SIZE, &s) == EGL_TRUE &&
+            eglGetConfigAttrib(display, c, EGL_SAMPLES, &n) == EGL_TRUE &&
+            (r == 8) && (g == 8) && (b == 8) &&
+            (a == egl_alpha_size) &&
+            (d == egl_depth_size) &&
+            (s == egl_stencil_size) &&
+            (n == egl_samples))
+        {
+            *out_config = c;
+            break;
+        }
+    }
+    return true;
+}
+
 _SOKOL_PRIVATE bool _sapp_android_init_egl(void) {
     SOKOL_ASSERT(_sapp.android.display == EGL_NO_DISPLAY);
     SOKOL_ASSERT(_sapp.android.context == EGL_NO_CONTEXT);
@@ -11239,57 +11306,16 @@ _SOKOL_PRIVATE bool _sapp_android_init_egl(void) {
         return false;
     }
 
-    // FIXME: composite mode is not fully supported yet
-    bool wants_alpha = _sapp.desc.composite_mode != SAPP_COMPOSITEMODE_OPAQUE;
-    bool wants_msaa = _sapp.desc.sample_count > 1;
-    bool wants_depth = _sapp.desc.depth_format != SAPP_PIXELFORMAT_NONE;
-    bool wants_stencil = _sapp.desc.depth_format == SAPP_PIXELFORMAT_DEPTH_STENCIL;
-
-    EGLint sample_buffers = wants_msaa ? 1 : 0;
-    EGLint sample_count = wants_msaa ? _sapp.desc.sample_count : 0;
-    EGLint alpha_size = wants_alpha ? 8 : 0;
-    EGLint depth_size = wants_depth ? 24 : 0;
-    EGLint stencil_size = wants_stencil ? 8 : 0;
-    const EGLint cfg_attributes[] = {
-        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
-        EGL_RED_SIZE, 8,
-        EGL_GREEN_SIZE, 8,
-        EGL_BLUE_SIZE, 8,
-        EGL_ALPHA_SIZE, alpha_size,
-        EGL_DEPTH_SIZE, depth_size,
-        EGL_STENCIL_SIZE, stencil_size,
-        EGL_SAMPLE_BUFFERS, sample_buffers,
-        EGL_SAMPLES, sample_count,
-        EGL_NONE,
-    };
-    EGLConfig available_cfgs[32];
-    EGLint cfg_count;
-    eglChooseConfig(display, cfg_attributes, available_cfgs, 32, &cfg_count);
-    SOKOL_ASSERT(cfg_count > 0);
-    SOKOL_ASSERT(cfg_count <= 32);
-
-    /* find config with 8-bit rgb buffer if available, ndk sample does not trust egl spec */
-    EGLConfig config = available_cfgs[0];
-    for (int i = 0; i < cfg_count; ++i) {
-        EGLConfig c = available_cfgs[i];
-        EGLint r, g, b, a, d, s, n;
-        if (eglGetConfigAttrib(display, c, EGL_RED_SIZE, &r) == EGL_TRUE &&
-            eglGetConfigAttrib(display, c, EGL_GREEN_SIZE, &g) == EGL_TRUE &&
-            eglGetConfigAttrib(display, c, EGL_BLUE_SIZE, &b) == EGL_TRUE &&
-            eglGetConfigAttrib(display, c, EGL_ALPHA_SIZE, &a) == EGL_TRUE &&
-            eglGetConfigAttrib(display, c, EGL_DEPTH_SIZE, &d) == EGL_TRUE &&
-            eglGetConfigAttrib(display, c, EGL_STENCIL_SIZE, &s) == EGL_TRUE &&
-            eglGetConfigAttrib(display, c, EGL_SAMPLES, &n) == EGL_TRUE &&
-            (r == 8) && (g == 8) && (b == 8) &&
-            (a == alpha_size) &&
-            (d == depth_size) &&
-            (s == stencil_size) &&
-            (n == sample_count))
-        {
-            config = c;
-            break;
-        }
+    EGLConfig config = 0;
+    bool has_config = _sapp_android_choose_egl_config(display, _sapp.desc.sample_count, &config);
+    if (!has_config && (_sapp.desc.sample_count > 1)) {
+        // no MSAA configs (e.g. running emulator), try again without MSAA
+        _SAPP_WARN(ANDROID_EGL_NO_MSAA_CONFIGS);
+        _sapp.desc.sample_count = 1;
+        has_config = _sapp_android_choose_egl_config(display, 1, &config);
+    }
+    if (!has_config) {
+        _SAPP_PANIC(ANDROID_EGL_NO_CONFIGS);
     }
 
     EGLint ctx_attributes[] = {
@@ -11301,7 +11327,6 @@ _SOKOL_PRIVATE bool _sapp_android_init_egl(void) {
     if (context == EGL_NO_CONTEXT) {
         return false;
     }
-
     _sapp.android.config = config;
     _sapp.android.display = display;
     _sapp.android.context = context;
@@ -15133,6 +15158,15 @@ _SOKOL_PRIVATE const void* _sapp_android_get_native_activity(void) {
     #endif
 }
 
+_SOKOL_PRIVATE const void* _sapp_android_get_asset_manager(void) {
+    #if defined(_SAPP_ANDROID)
+        SOKOL_ASSERT(_sapp.android.activity);
+        return (void*)_sapp.android.activity->assetManager;
+    #else
+        return 0;
+    #endif
+}
+
 _SOKOL_PRIVATE const void* _sapp_android_get_native_window(void) {
     #if defined(_SAPP_ANDROID)
         return (void*)_sapp.android.current.window;
@@ -15547,6 +15581,11 @@ SOKOL_API_IMPL const void* sapp_android_get_native_activity(void) {
 SOKOL_API_IMPL const void* sapp_android_get_native_window(void) {
     SOKOL_ASSERT(_sapp.valid);
     return _sapp_android_get_native_window();
+}
+
+SOKOL_API_IMPL const void* sapp_android_get_asset_manager(void) {
+    SOKOL_ASSERT(_sapp.valid);
+    return _sapp_android_get_asset_manager();
 }
 
 SOKOL_API_IMPL void sapp_html5_ask_leave_site(bool ask) {

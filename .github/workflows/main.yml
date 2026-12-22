@@ -72,10 +72,6 @@ jobs:
         steps:
         - uses: actions/checkout@main
         - uses: seanmiddleditch/gha-setup-ninja@master
-        - uses: actions/setup-java@v4
-          with:
-            distribution: 'zulu'
-            java-version: '8'
         - name: test_android
           run: |
             cd tests

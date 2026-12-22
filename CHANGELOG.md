@@ -1,5 +1,22 @@
 ## Updates
 
+### 22-Dec-2026
+
+- sokol_fetch.h android: sokol-fetch can now load data through the Android
+  AAssetManager. You provide an AAssetManager pointer in the `sfetch_setup`
+  call via `sfetch_desc_t.android.asset_manager` and then pass relative
+  paths into `sfetch_send()`. Relative paths will be handled by the asset
+  manager, while absolute paths use the regular file i/o funcitions.
+- sokol_app.h: a new helper function `sapp_android_get_asset_manager()`
+  which returns a type-erased pointer to the AAssetManager object owned
+  by the native activity.
+- sokol_app.h android: when EGL initialization fails because the target doesn't
+  support MSAA (e.g. the Android emulator), the code will now fall back to
+  a no-MSAA configuration (tl;dr: this makes the Android emulator work even
+  for code that requests an MSAA swapchain)
+
+  PR: https://github.com/floooh/sokol/pull/1685
+
 ### 21-Dec-2026
 
 sokol_app.h linux: The Linux backend now has a platform-specific
