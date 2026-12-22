@@ -13508,6 +13508,67 @@ _SOKOL_PRIVATE void _sg_gl_apply_scissor_rect(int x, int y, int w, int h, bool o
     glScissor(x, y, w, h);
 }
 
+_SOKOL_PRIVATE void _sg_gl_apply_stencil_state(const sg_stencil_state* state_ss, uint8_t stencil_ref) {
+    sg_stencil_state* cache_ss = &_sg.gl.cache.stencil;
+    if (state_ss->enabled != cache_ss->enabled) {
+        cache_ss->enabled = state_ss->enabled;
+        if (state_ss->enabled) {
+            glEnable(GL_STENCIL_TEST);
+        } else {
+            glDisable(GL_STENCIL_TEST);
+        }
+        _sg_stats_inc(gl.num_render_state);
+    }
+    if (state_ss->write_mask != cache_ss->write_mask) {
+        cache_ss->write_mask = state_ss->write_mask;
+        glStencilMask(state_ss->write_mask);
+        _sg_stats_inc(gl.num_render_state);
+    }
+    for (int i = 0; i < 2; i++) {
+        const sg_stencil_face_state* state_sfs = (i==0)? &state_ss->front : &state_ss->back;
+        sg_stencil_face_state* cache_sfs = (i==0)? &cache_ss->front : &cache_ss->back;
+        GLenum gl_face = (i==0)? GL_FRONT : GL_BACK;
+        if ((state_sfs->compare != cache_sfs->compare) ||
+            (state_ss->read_mask != cache_ss->read_mask) ||
+            (stencil_ref != cache_ss->ref))
+        {
+            cache_sfs->compare = state_sfs->compare;
+            glStencilFuncSeparate(gl_face,
+                _sg_gl_compare_func(state_sfs->compare),
+                stencil_ref,
+                state_ss->read_mask);
+            _sg_stats_inc(gl.num_render_state);
+        }
+        if ((state_sfs->fail_op != cache_sfs->fail_op) ||
+            (state_sfs->depth_fail_op != cache_sfs->depth_fail_op) ||
+            (state_sfs->pass_op != cache_sfs->pass_op))
+        {
+            cache_sfs->fail_op = state_sfs->fail_op;
+            cache_sfs->depth_fail_op = state_sfs->depth_fail_op;
+            cache_sfs->pass_op = state_sfs->pass_op;
+            glStencilOpSeparate(gl_face,
+                _sg_gl_stencil_op(state_sfs->fail_op),
+                _sg_gl_stencil_op(state_sfs->depth_fail_op),
+                _sg_gl_stencil_op(state_sfs->pass_op));
+            _sg_stats_inc(gl.num_render_state);
+        }
+    }
+    cache_ss->read_mask = state_ss->read_mask;
+    cache_ss->ref = stencil_ref;
+}
+
+_SOKOL_PRIVATE void _sg_gl_apply_blend_color_state(sg_color c) {
+    if (!_sg_fequal(c.r, _sg.gl.cache.blend_color.r, 0.0001f) ||
+        !_sg_fequal(c.g, _sg.gl.cache.blend_color.g, 0.0001f) ||
+        !_sg_fequal(c.b, _sg.gl.cache.blend_color.b, 0.0001f) ||
+        !_sg_fequal(c.a, _sg.gl.cache.blend_color.a, 0.0001f))
+    {
+        _sg.gl.cache.blend_color = c;
+        glBlendColor(c.r, c.g, c.b, c.a);
+        _sg_stats_inc(gl.num_render_state);
+    }
+}
+
 _SOKOL_PRIVATE void _sg_gl_apply_render_pipeline_state(_sg_pipeline_t* pip) {
     // update render pipeline state
     _sg.gl.cache.cur_primitive_type = _sg_gl_primitive_type(pip->gl.primitive_type);
@@ -13558,58 +13619,10 @@ _SOKOL_PRIVATE void _sg_gl_apply_render_pipeline_state(_sg_pipeline_t* pip) {
     }
 
     // update stencil state
-    {
-        const sg_stencil_state* state_ss = &pip->gl.stencil;
-        sg_stencil_state* cache_ss = &_sg.gl.cache.stencil;
-        if (state_ss->enabled != cache_ss->enabled) {
-            cache_ss->enabled = state_ss->enabled;
-            if (state_ss->enabled) {
-                glEnable(GL_STENCIL_TEST);
-            } else {
-                glDisable(GL_STENCIL_TEST);
-            }
-            _sg_stats_inc(gl.num_render_state);
-        }
-        if (state_ss->write_mask != cache_ss->write_mask) {
-            cache_ss->write_mask = state_ss->write_mask;
-            glStencilMask(state_ss->write_mask);
-            _sg_stats_inc(gl.num_render_state);
-        }
-        for (int i = 0; i < 2; i++) {
-            const sg_stencil_face_state* state_sfs = (i==0)? &state_ss->front : &state_ss->back;
-            sg_stencil_face_state* cache_sfs = (i==0)? &cache_ss->front : &cache_ss->back;
-            GLenum gl_face = (i==0)? GL_FRONT : GL_BACK;
-            if ((state_sfs->compare != cache_sfs->compare) ||
-                (state_ss->read_mask != cache_ss->read_mask) ||
-                (state_ss->ref != cache_ss->ref))
-            {
-                cache_sfs->compare = state_sfs->compare;
-                glStencilFuncSeparate(gl_face,
-                    _sg_gl_compare_func(state_sfs->compare),
-                    state_ss->ref,
-                    state_ss->read_mask);
-                _sg_stats_inc(gl.num_render_state);
-            }
-            if ((state_sfs->fail_op != cache_sfs->fail_op) ||
-                (state_sfs->depth_fail_op != cache_sfs->depth_fail_op) ||
-                (state_sfs->pass_op != cache_sfs->pass_op))
-            {
-                cache_sfs->fail_op = state_sfs->fail_op;
-                cache_sfs->depth_fail_op = state_sfs->depth_fail_op;
-                cache_sfs->pass_op = state_sfs->pass_op;
-                glStencilOpSeparate(gl_face,
-                    _sg_gl_stencil_op(state_sfs->fail_op),
-                    _sg_gl_stencil_op(state_sfs->depth_fail_op),
-                    _sg_gl_stencil_op(state_sfs->pass_op));
-                _sg_stats_inc(gl.num_render_state);
-            }
-        }
-        cache_ss->read_mask = state_ss->read_mask;
-        cache_ss->ref = state_ss->ref;
-    }
+    _sg_gl_apply_stencil_state(&pip->gl.stencil, pip->gl.stencil.ref);
 
+    // update blend state
     if (pip->cmn.color_count > 0) {
-        // update blend state
         // FIXME: separate blend state per color attachment
         const sg_blend_state* state_bs = &pip->gl.blend;
         sg_blend_state* cache_bs = &_sg.gl.cache.blend;
@@ -13669,17 +13682,7 @@ _SOKOL_PRIVATE void _sg_gl_apply_render_pipeline_state(_sg_pipeline_t* pip) {
                 _sg_stats_inc(gl.num_render_state);
             }
         }
-
-        if (!_sg_fequal(pip->cmn.blend_color.r, _sg.gl.cache.blend_color.r, 0.0001f) ||
-            !_sg_fequal(pip->cmn.blend_color.g, _sg.gl.cache.blend_color.g, 0.0001f) ||
-            !_sg_fequal(pip->cmn.blend_color.b, _sg.gl.cache.blend_color.b, 0.0001f) ||
-            !_sg_fequal(pip->cmn.blend_color.a, _sg.gl.cache.blend_color.a, 0.0001f))
-        {
-            sg_color c = pip->cmn.blend_color;
-            _sg.gl.cache.blend_color = c;
-            glBlendColor(c.r, c.g, c.b, c.a);
-            _sg_stats_inc(gl.num_render_state);
-        }
+        _sg_gl_apply_blend_color_state(pip->cmn.blend_color);
     } // pip->cmn.color_count > 0
 
     if (pip->gl.cull_mode != _sg.gl.cache.cull_mode) {
@@ -13739,6 +13742,25 @@ _SOKOL_PRIVATE void _sg_gl_apply_pipeline(_sg_pipeline_t* pip) {
         if (!pip->cmn.is_compute) {
             _sg_gl_apply_render_pipeline_state(pip);
         }
+    }
+    _SG_GL_CHECK_ERROR();
+}
+
+_SOKOL_PRIVATE void _sg_gl_apply_stencil_ref(uint8_t ref) {
+    _SG_GL_CHECK_ERROR();
+    _sg.gl.cache.cur_pip = _sg_sref(0);
+    const _sg_pipeline_t* pip = _sg_pipeline_ref_ptr(&_sg.cur_pip);
+    const sg_stencil_state* state_ss = &pip->gl.stencil;
+    _sg_gl_apply_stencil_state(state_ss, ref);
+    _SG_GL_CHECK_ERROR();
+}
+
+_SOKOL_PRIVATE void _sg_gl_apply_blend_color(sg_color c) {
+    _SG_GL_CHECK_ERROR();
+    _sg.gl.cache.cur_pip = _sg_sref(0);
+    const _sg_pipeline_t* pip = _sg_pipeline_ref_ptr(&_sg.cur_pip);
+    if (pip->cmn.color_count > 0) {
+        _sg_gl_apply_blend_color_state(c);
     }
     _SG_GL_CHECK_ERROR();
 }
