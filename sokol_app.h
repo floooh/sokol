@@ -5262,9 +5262,9 @@ _SOKOL_PRIVATE void _sapp_vk_present(void) {
         _SAPP_STRUCT(VkPresentInfoKHR, present_info);
         present_info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
         present_info.waitSemaphoreCount = 1;
-        // NOTE: using the current swapchain image index here instead of `sync_slot` is *NOT* a bug! The render_finished_semaphore *must*
+        // NOTE: using the current swapchain image index here instead of `acquire_slot` is *NOT* a bug! The render_finished_semaphore *must*
         // be associated with the current swapchain image in case the swapchain implementation doesn't return swapchain images in order
-        present_info.pWaitSemaphores = &_sapp.vk.sync[_sapp.vk.cur_swapchain_image_index].render_finished_sem;
+        present_info.pWaitSemaphores = &_sapp.vk.render_finished_sem[_sapp.vk.cur_swapchain_image_index];
         present_info.swapchainCount = 1;
         present_info.pSwapchains = &_sapp.vk.swapchain;
         present_info.pImageIndices = &_sapp.vk.cur_swapchain_image_index;
@@ -5280,13 +5280,25 @@ _SOKOL_PRIVATE void _sapp_vk_present(void) {
     }
 }
 
+// signal the fence of the current acquire slot when all work submitted so far is done
+_SOKOL_PRIVATE void _sapp_vk_signal_frame_done(void) {
+    SOKOL_ASSERT(_sapp.vk.queue);
+    VkFence fence = _sapp.vk.acquire[_sapp.vk.acquire_slot].frame_done_fence;
+    VkResult res = vkResetFences(_sapp.vk.device, 1, &fence);
+    SOKOL_ASSERT(res == VK_SUCCESS);
+    res = vkQueueSubmit(_sapp.vk.queue, 0, 0, fence);
+    if (res != VK_SUCCESS) {
+        _SAPP_ERROR(VULKAN_FRAME_DONE_SUBMIT_FAILED);
+    }
+}
+
 _SOKOL_PRIVATE void _sapp_vk_frame(void) {
     _sapp_frame();
-    _sapp_vk_present();
-    if (_sapp.vk.swapchain_valid) {
-        SOKOL_ASSERT(_sapp.vk.num_swapchain_images > 0);
-        _sapp.vk.sync_slot = (_sapp.vk.sync_slot + 1) % _sapp.vk.num_swapchain_images;
+    if (_sapp.vk.swapchain_acquired) {
+        _sapp_vk_signal_frame_done();
+        _sapp.vk.acquire_slot = (_sapp.vk.acquire_slot + 1) % _SAPP_VK_NUM_ACQUIRE_SLOTS;
     }
+    _sapp_vk_present();
 }
 #endif // SOKOL_VULKAN
 
@@ -15075,10 +15087,8 @@ _SOKOL_PRIVATE sapp_swapchain _sapp_acquire_swapchain(void) {
         }
         res.vulkan.depth_stencil_image = (const void*) _sapp.vk.depth.img;
         res.vulkan.depth_stencil_view = (const void*) _sapp.vk.depth.view;
-        // NOTE: using the current swapchain image index here is *NOT* a bug! The render_finished_semaphore *must*
-        // be associated with its swapchain image in case the swapchain implementation doesn't return swapchain images in order
-        res.vulkan.render_finished_semaphore = _sapp.vk.sync[img_idx].render_finished_sem;
-        res.vulkan.present_complete_semaphore = _sapp.vk.sync[_sapp.vk.sync_slot].present_complete_sem;
+        res.vulkan.render_finished_semaphore = _sapp.vk.render_finished_sem[img_idx];
+        res.vulkan.present_complete_semaphore = _sapp.vk.acquire[_sapp.vk.acquire_slot].present_complete_sem;
     #endif
     #if defined(_SAPP_ANY_GL)
         res.gl.framebuffer = _sapp.gl.framebuffer;
