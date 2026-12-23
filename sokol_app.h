@@ -5191,7 +5191,10 @@ _SOKOL_PRIVATE void _sapp_vk_init(void) {
 _SOKOL_PRIVATE void _sapp_vk_discard(void) {
     SOKOL_ASSERT(_sapp.vk.device);
     vkDeviceWaitIdle(_sapp.vk.device);
-    _sapp_vk_destroy_swapchain();
+    // swapchain may be invalid while window is minimized
+    if (_sapp.vk.swapchain_valid) {
+        _sapp_vk_destroy_swapchain();
+    }
     _sapp_vk_destroy_acquire_slots();
     _sapp_vk_destroy_device();
     _sapp_vk_destroy_surface();
