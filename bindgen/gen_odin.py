@@ -25,7 +25,10 @@ system_libs = {
         'linux': {
             'gl': '"system:GL", "system:dl", "system:pthread"',
             'gldll': '"system:GL", "system:dl", "system:pthread"',
-        }
+        },
+        'android': {
+            'gl': '"system:GLESv3"',
+        },
     },
     'sapp_': {
         'windows': {
@@ -39,7 +42,10 @@ system_libs = {
         'linux': {
             'gl': '"system:X11", "system:Xi", "system:Xcursor", "system:GL", "system:dl", "system:pthread"',
             'gldll': '"system:X11", "system:Xi", "system:Xcursor", "system:GL", "system:dl", "system:pthread"',
-        }
+        },
+        'android': {
+            'gl': '"system:EGL", "system:GLESv3"',
+        },
     },
     'saudio_': {
         'windows': {
@@ -53,7 +59,10 @@ system_libs = {
         'linux': {
             'gl': '"system:pulse-simple", "system:pulse", "system:dl", "system:pthread"',
             'gldll': '"system:dl", "system:pthread"',
-        }
+        },
+        'android': {
+            'gl': '"system:aaudio"',
+        },
     }
 }
 
@@ -342,6 +351,7 @@ def gen_c_imports(inp):
     macos_gl_libs = get_system_libs(prefix, 'macos', 'gl')
     linux_gl_libs = get_system_libs(prefix, 'linux', 'gl')
     linux_gldll_libs = get_system_libs(prefix, 'linux', 'gldll')
+    android_gl_libs = get_system_libs(prefix, 'android', 'gl')
     l( 'import "core:c"')
     l( '')
     l( '_ :: c')
@@ -398,6 +408,14 @@ def gen_c_imports(inp):
     l(f'                else       {{ foreign import {clib_import} {{ "{clib_prefix}_macos_x64_metal_release.a"{macos_metal_libs} }} }}')
     l( '            }')
     l( '        }')
+    l( '    }')
+    l( '} else when ODIN_PLATFORM_SUBTARGET == .Android {')
+    l( '    when ODIN_ARCH == .arm64 {')
+    l(f'        when DEBUG {{ foreign import {clib_import} {{ "{clib_prefix}_android_arm64_gl_debug.a"{android_gl_libs} }} }}')
+    l(f'        else       {{ foreign import {clib_import} {{ "{clib_prefix}_android_arm64_gl_release.a"{android_gl_libs} }} }}')
+    l( '    } else when ODIN_ARCH == .amd64 {')
+    l(f'        when DEBUG {{ foreign import {clib_import} {{ "{clib_prefix}_android_x64_gl_debug.a"{android_gl_libs} }} }}')
+    l(f'        else       {{ foreign import {clib_import} {{ "{clib_prefix}_android_x64_gl_release.a"{android_gl_libs} }} }}')
     l( '    }')
     l( '} else when ODIN_OS == .Linux {')
     l( '    when USE_DLL {')
