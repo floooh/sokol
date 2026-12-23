@@ -6343,7 +6343,7 @@ SOKOL_GFX_API_DECL void sg_apply_scissor_rectf(float x, float y, float width, fl
 SOKOL_GFX_API_DECL void sg_apply_pipeline(sg_pipeline pip);
 SOKOL_GFX_API_DECL void sg_apply_bindings(const sg_bindings* bindings);
 SOKOL_GFX_API_DECL void sg_apply_uniforms(int ub_slot, const sg_range* data);
-SOKOL_GFX_API_DECL void sg_apply_stencil_ref(uint8_t ref);
+SOKOL_GFX_API_DECL void sg_apply_stencil_ref(uint8_t sref);
 SOKOL_GFX_API_DECL void sg_apply_blend_color(sg_color color);
 SOKOL_GFX_API_DECL void sg_draw(int base_element, int num_elements, int num_instances);
 SOKOL_GFX_API_DECL void sg_draw_ex(int base_element, int num_elements, int num_instances, int base_vertex, int base_instance);
@@ -30039,14 +30039,14 @@ SOKOL_API_IMPL void sg_apply_uniforms(int ub_slot, const sg_range* data) {
     _sg_apply_uniforms(ub_slot, data);
 }
 
-SOKOL_API_IMPL void sg_apply_stencil_ref(uint8_t ref) {
+SOKOL_API_IMPL void sg_apply_stencil_ref(uint8_t sref) {
     SOKOL_ASSERT(_sg.valid);
     _sg_stats_inc(num_apply_stencil_ref);
-    _SG_TRACE_ARGS(apply_stencil_ref, ref);
+    _SG_TRACE_ARGS(apply_stencil_ref, sref);
     if (!_sg.cur_pass.valid) {
         return;
     }
-    if (!_sg_validate_apply_stencil_ref(ref)) {
+    if (!_sg_validate_apply_stencil_ref(sref)) {
         return;
     }
     if (!_sg_pipeline_ref_alive(&_sg.cur_pip)) {
@@ -30055,7 +30055,7 @@ SOKOL_API_IMPL void sg_apply_stencil_ref(uint8_t ref) {
     if (_sg_skipdraw_pip()) {
         return;
     }
-    _sg_apply_stencil_ref(ref);
+    _sg_apply_stencil_ref(sref);
 }
 
 SOKOL_API_IMPL void sg_apply_blend_color(sg_color color) {

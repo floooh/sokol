@@ -431,7 +431,7 @@ SOKOL_CMDBUF_API_DECL void scb_apply_bindings(scb_cmdbuf cb, const sg_bindings* 
 // record apply uniforms command
 SOKOL_CMDBUF_API_DECL void scb_apply_uniforms(scb_cmdbuf cb, int ub_slot, const sg_range* data);
 // record apply stencil-ref command
-SOKOL_CMDBUF_API_DECL void scb_apply_stencil_ref(scb_cmdbuf cb, uint8_t ref);
+SOKOL_CMDBUF_API_DECL void scb_apply_stencil_ref(scb_cmdbuf cb, uint8_t sref);
 // record apply blend-color command
 SOKOL_CMDBUF_API_DECL void scb_apply_blend_color(scb_cmdbuf cb, sg_color color);
 // record draw command
@@ -1426,14 +1426,14 @@ SOKOL_API_IMPL void scb_apply_pipeline(scb_cmdbuf cb_id, sg_pipeline pip) {
     _scb_enc_apply_pipeline(cb, pip.id);
 }
 
-SOKOL_API_IMPL void scb_apply_stencil_ref(scb_cmdbuf cb_id, uint8_t ref) {
+SOKOL_API_IMPL void scb_apply_stencil_ref(scb_cmdbuf cb_id, uint8_t sref) {
     SOKOL_ASSERT(_SCB_INIT_TAG == _scb.init_tag);
     _scb_cmdbuf_t* cb = _scb_lookup_cmdbuf(cb_id.id);
     if (!_scb_cmdbuf_valid(cb)) {
         _SCB_ERROR(CMDBUF_NOT_VALID);
         return;
     }
-    _scb_enc_apply_stencil_ref(cb, ref);
+    _scb_enc_apply_stencil_ref(cb, sref);
 }
 
 SOKOL_API_IMPL void scb_apply_blend_color(scb_cmdbuf cb_id, sg_color color) {
