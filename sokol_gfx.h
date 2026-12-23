@@ -13757,6 +13757,7 @@ _SOKOL_PRIVATE void _sg_gl_apply_stencil_ref(uint8_t ref) {
 }
 
 _SOKOL_PRIVATE void _sg_gl_apply_blend_color(sg_color c) {
+    SOKOL_ASSERT(!_sg.cur_pass.is_compute);
     _SG_GL_CHECK_ERROR();
     _sg.gl.cache.cur_pip = _sg_sref(0);
     const _sg_pipeline_t* pip = _sg_pipeline_ref_ptr(&_sg.cur_pip);
@@ -16468,6 +16469,7 @@ _SOKOL_PRIVATE void _sg_d3d11_apply_stencil_ref(uint8_t ref) {
 }
 
 _SOKOL_PRIVATE void _sg_d3d11_apply_blend_color(sg_color c) {
+    SOKOL_ASSERT(!_sg.cur_pass.is_compute);
     SOKOL_ASSERT(_sg.d3d11.ctx);
     const _sg_pipeline_t* pip = _sg_pipeline_ref_ptr(&_sg.cur_pip);
     SOKOL_ASSERT(pip->d3d11.bs);
@@ -25151,7 +25153,7 @@ _SOKOL_PRIVATE void _sg_vk_apply_pipeline(_sg_pipeline_t* pip) {
         : VK_PIPELINE_BIND_POINT_GRAPHICS;
     vkCmdBindPipeline(_sg.vk.frame.cmd_buf, bindpoint, pip->vk.pip);
     if (!pip->cmn.is_compute) {
-        vkCmdSetStencilReference(_sg.vk.frame.cmd_buf, VK_STENCIL_FRONT_AND_BACK, pip->cmn.stencil.ref);
+        vkCmdSetStencilReference(_sg.vk.frame.cmd_buf, VK_STENCIL_FACE_FRONT_AND_BACK, pip->cmn.stencil.ref);
         vkCmdSetBlendConstants(_sg.vk.frame.cmd_buf, (const float*)&pip->cmn.blend_color);
     }
 }
@@ -25159,7 +25161,7 @@ _SOKOL_PRIVATE void _sg_vk_apply_pipeline(_sg_pipeline_t* pip) {
 _SOKOL_PRIVATE void _sg_vk_apply_stencil_ref(uint8_t ref) {
     SOKOL_ASSERT(!_sg.cur_pass.is_compute);
     SOKOL_ASSERT(_sg.vk.frame.cmd_buf);
-    vkCmdSetStencilReference(_sg.vk.frame.cmd_buf, VK_STENCIL_FRONT_AND_BACK, ref);
+    vkCmdSetStencilReference(_sg.vk.frame.cmd_buf, VK_STENCIL_FACE_FRONT_AND_BACK, ref);
 }
 
 _SOKOL_PRIVATE void _sg_vk_apply_blend_color(sg_color c) {
