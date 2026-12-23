@@ -19,6 +19,7 @@ set(c_sources
     sokol_log.c
     sokol_letterbox.c
     sokol_framebuffer.c
+    sokol_cmdbuf.c
     sokol_filedialog.c
     sokol_fetch.c
     sokol_main.c)
@@ -41,6 +42,7 @@ set(cxx_sources
     sokol_spine.cc
     sokol_log.cc
     sokol_letterbox.cc
+    sokol_cmdbuf.cc
     sokol_filedialog.cc
     sokol_fetch.cc
     sokol_main.cc)

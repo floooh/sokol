@@ -28,6 +28,13 @@ static uint32_t read_le_u32(const uint8_t* p) {
          | ((uint32_t)p[3] << 24);
 }
 
+static float read_le_f32(const uint8_t* p) {
+    const uint32_t u = read_le_u32(p);
+    float f;
+    memcpy(&f, &u, sizeof(f));
+    return f;
+}
+
 static uint64_t read_le_u64(const uint8_t* p) {
     return (uint64_t)read_le_u32(p) | ((uint64_t)read_le_u32(p + 4) << 32);
 }
@@ -375,6 +382,62 @@ UTEST(sokol_cmdbuf, record_apply_pipeline) {
     shutdown();
 }
 
+UTEST(sokol_cmdbuf, record_apply_stencil_ref) {
+    init();
+    scb_cmdbuf cb = scb_make_cmdbuf(&(scb_cmdbuf_desc){0});
+    _scb_cmdbuf_t* cbptr = _scb_lookup_cmdbuf(cb.id);
+    T(cbptr);
+    scb_apply_stencil_ref(cb, 0xAB);
+    // 1 byte opcode + 1 byte ref = 2 bytes
+    T((cbptr->cur - cbptr->buf) == 2);
+    T(cbptr->buf[0] == (uint8_t)_SCB_CMD_APPLY_STENCIL_REF);
+    T(cbptr->buf[1] == 0xAB);
+    scb_destroy_cmdbuf(cb);
+    shutdown();
+}
+
+UTEST(sokol_cmdbuf, record_apply_blend_color) {
+    init();
+    scb_cmdbuf cb = scb_make_cmdbuf(&(scb_cmdbuf_desc){0});
+    _scb_cmdbuf_t* cbptr = _scb_lookup_cmdbuf(cb.id);
+    T(cbptr);
+    scb_apply_blend_color(cb, (sg_color){ 0.1f, -2.5f, 1.0e-30f, 3.0f });
+    // 1 byte opcode + 4 floats = 17 bytes
+    T((cbptr->cur - cbptr->buf) == 17);
+    T(cbptr->buf[0] == (uint8_t)_SCB_CMD_APPLY_BLEND_COLOR);
+    // the values must be bit-exact
+    T(read_le_f32(&cbptr->buf[1]) == 0.1f);
+    T(read_le_f32(&cbptr->buf[5]) == -2.5f);
+    T(read_le_f32(&cbptr->buf[9]) == 1.0e-30f);
+    T(read_le_f32(&cbptr->buf[13]) == 3.0f);
+    scb_destroy_cmdbuf(cb);
+    shutdown();
+}
+
+UTEST(sokol_cmdbuf, record_stencil_ref_blend_color_overflow) {
+    // size 18 fits one 17-byte blend color command, but not another 2-byte stencil ref
+    init();
+    scb_cmdbuf cb = scb_make_cmdbuf(&(scb_cmdbuf_desc){ .size = 18 });
+    _scb_cmdbuf_t* cbptr = _scb_lookup_cmdbuf(cb.id);
+    T(cbptr);
+    scb_apply_blend_color(cb, (sg_color){ 1.0f, 2.0f, 3.0f, 4.0f });
+    T((cbptr->cur - cbptr->buf) == 17);
+    T(cbptr->overflown == false);
+    scb_apply_stencil_ref(cb, 1);
+    T((cbptr->cur - cbptr->buf) == 17);
+    T(cbptr->overflown == true);
+    // no partial write of a blend color command
+    scb_reset(cb);
+    scb_apply_stencil_ref(cb, 1);
+    T((cbptr->cur - cbptr->buf) == 2);
+    T(cbptr->overflown == false);
+    scb_apply_blend_color(cb, (sg_color){ 1.0f, 2.0f, 3.0f, 4.0f });
+    T((cbptr->cur - cbptr->buf) == 2);
+    T(cbptr->overflown == true);
+    scb_destroy_cmdbuf(cb);
+    shutdown();
+}
+
 UTEST(sokol_cmdbuf, record_draw) {
     init();
     scb_cmdbuf cb = scb_make_cmdbuf(&(scb_cmdbuf_desc){0});
@@ -522,6 +585,8 @@ UTEST(sokol_cmdbuf, record_invalid_cmdbuf_noop) {
     scb_apply_viewport(invalid, 1, 2, 3, 4, true);
     scb_apply_scissor_rect(invalid, 1, 2, 3, 4, true);
     scb_apply_pipeline(invalid, (sg_pipeline){ .id = 1 });
+    scb_apply_stencil_ref(invalid, 1);
+    scb_apply_blend_color(invalid, (sg_color){ 1.0f, 1.0f, 1.0f, 1.0f });
     scb_draw(invalid, 0, 3, 1);
     scb_draw_ex(invalid, 0, 3, 1, 0, 0);
     scb_dispatch(invalid, 1, 1, 1);
@@ -843,6 +908,8 @@ typedef enum {
     TCALL_APPLY_PIPELINE,
     TCALL_APPLY_BINDINGS,
     TCALL_APPLY_UNIFORMS,
+    TCALL_APPLY_STENCIL_REF,
+    TCALL_APPLY_BLEND_COLOR,
     TCALL_DRAW,
     TCALL_DRAW_EX,
     TCALL_DISPATCH,
@@ -860,6 +927,7 @@ typedef struct {
     int i0, i1, i2, i3, i4;
     bool b0;
     uint32_t u0;
+    sg_color color;
     sg_bindings bindings;         // deep copy at hook time (bindings ptr is stack-local)
     int ub_slot;
     size_t uniform_size;
@@ -921,6 +989,18 @@ static void hook_apply_uniforms(int ub_slot, const sg_range* data, void* ud) {
     }
 }
 
+static void hook_apply_stencil_ref(uint8_t ref, void* ud) {
+    (void)ud;
+    tcall_t* c = tcalls_push(TCALL_APPLY_STENCIL_REF);
+    if (c) { c->u0 = ref; }
+}
+
+static void hook_apply_blend_color(sg_color color, void* ud) {
+    (void)ud;
+    tcall_t* c = tcalls_push(TCALL_APPLY_BLEND_COLOR);
+    if (c) { c->color = color; }
+}
+
 static void hook_draw(int base_element, int num_elements, int num_instances, void* ud) {
     (void)ud;
     tcall_t* c = tcalls_push(TCALL_DRAW);
@@ -975,6 +1055,8 @@ static void install_capture_hooks(void) {
         .apply_pipeline = hook_apply_pipeline,
         .apply_bindings = hook_apply_bindings,
         .apply_uniforms = hook_apply_uniforms,
+        .apply_stencil_ref = hook_apply_stencil_ref,
+        .apply_blend_color = hook_apply_blend_color,
         .draw = hook_draw,
         .draw_ex = hook_draw_ex,
         .dispatch = hook_dispatch,
@@ -1047,6 +1129,8 @@ UTEST(sokol_cmdbuf, submit_all_commands_roundtrip) {
     // so the slot index (lower 16 bits) must be inside the buffer pool
     scb_draw_indirect(cb, (sg_buffer){ .id = 0x00010003 }, 20);
     scb_dispatch_indirect(cb, (sg_buffer){ .id = 0x00020005 }, 36);
+    scb_apply_stencil_ref(cb, 0xFF);
+    scb_apply_blend_color(cb, (sg_color){ 0.1f, -2.5f, 1.0e-30f, 3.0f });
     T(cbptr->overflown == false);
     T(cbptr->cur > cbptr->buf);
     scb_submit(cb);
@@ -1054,7 +1138,7 @@ UTEST(sokol_cmdbuf, submit_all_commands_roundtrip) {
     T(cbptr->cur == cbptr->buf);
     T(cbptr->overflown == false);
     // captured trace
-    T(num_tcalls == 10);
+    T(num_tcalls == 12);
     T(tcalls[0].kind == TCALL_APPLY_VIEWPORT);
     T(tcalls[0].i0 == 10 && tcalls[0].i1 == 20 && tcalls[0].i2 == 30 && tcalls[0].i3 == 40);
     T(tcalls[0].b0 == true);
@@ -1088,6 +1172,11 @@ UTEST(sokol_cmdbuf, submit_all_commands_roundtrip) {
     T(tcalls[8].u0 == 0x00010003 && tcalls[8].i0 == 20);
     T(tcalls[9].kind == TCALL_DISPATCH_INDIRECT);
     T(tcalls[9].u0 == 0x00020005 && tcalls[9].i0 == 36);
+    T(tcalls[10].kind == TCALL_APPLY_STENCIL_REF);
+    T(tcalls[10].u0 == 0xFF);
+    T(tcalls[11].kind == TCALL_APPLY_BLEND_COLOR);
+    T(tcalls[11].color.r == 0.1f && tcalls[11].color.g == -2.5f);
+    T(tcalls[11].color.b == 1.0e-30f && tcalls[11].color.a == 3.0f);
     T(num_scb_log_items == 0);
     scb_destroy_cmdbuf(cb);
     shutdown();
