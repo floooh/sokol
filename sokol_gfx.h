@@ -16457,6 +16457,22 @@ _SOKOL_PRIVATE void _sg_d3d11_apply_pipeline(_sg_pipeline_t* pip) {
     }
 }
 
+_SOKOL_PRIVATE void _sg_d3d11_apply_stencil_ref(uint8_t ref) {
+    SOKOL_ASSERT(_sg.d3d11.ctx);
+    const _sg_pipeline_t* pip = _sg_pipeline_ref_ptr(&_sg.cur_pip);
+    SOKOL_ASSERT(pip->d3d11.dss);
+    _sg_d3d11_OMSetDepthStencilState(_sg.d3d11.ctx, pip->d3d11.dss, ref);
+    _sg_stats_inc(d3d11.pipeline.num_om_set_depth_stencil_state);
+}
+
+_SOKOL_PRIVATE void _sg_d3d11_apply_blend_color(sg_color c) {
+    SOKOL_ASSERT(_sg.d3d11.ctx);
+    const _sg_pipeline_t* pip = _sg_pipeline_ref_ptr(&_sg.cur_pip);
+    SOKOL_ASSERT(pip->d3d11.bs);
+    _sg_d3d11_OMSetBlendState(_sg.d3d11.ctx, pip->d3d11.bs, (float*)&c, 0xFFFFFFFF);
+    _sg_stats_inc(d3d11.pipeline.num_om_set_blend_state);
+}
+
 _SOKOL_PRIVATE void* _sg_d3d11_map_buffer(_sg_buffer_t* buf, D3D11_MAP d3d11_map_type) {
     SOKOL_ASSERT(buf);
     SOKOL_ASSERT(_sg.d3d11.ctx);
