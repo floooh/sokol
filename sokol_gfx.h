@@ -13747,6 +13747,7 @@ _SOKOL_PRIVATE void _sg_gl_apply_pipeline(_sg_pipeline_t* pip) {
 }
 
 _SOKOL_PRIVATE void _sg_gl_apply_stencil_ref(uint8_t ref) {
+    SOKOL_ASSERT(!_sg.cur_pass.is_compute);
     _SG_GL_CHECK_ERROR();
     _sg.gl.cache.cur_pip = _sg_sref(0);
     const _sg_pipeline_t* pip = _sg_pipeline_ref_ptr(&_sg.cur_pip);
@@ -16458,6 +16459,7 @@ _SOKOL_PRIVATE void _sg_d3d11_apply_pipeline(_sg_pipeline_t* pip) {
 }
 
 _SOKOL_PRIVATE void _sg_d3d11_apply_stencil_ref(uint8_t ref) {
+    SOKOL_ASSERT(!_sg.cur_pass.is_compute);
     SOKOL_ASSERT(_sg.d3d11.ctx);
     const _sg_pipeline_t* pip = _sg_pipeline_ref_ptr(&_sg.cur_pip);
     SOKOL_ASSERT(pip->d3d11.dss);
@@ -24749,14 +24751,12 @@ _SOKOL_PRIVATE sg_resource_state _sg_vk_create_pipeline(_sg_pipeline_t* pip, con
         ds_state.front.compareOp = _sg_vk_compare_op(desc->stencil.front.compare);
         ds_state.front.compareMask = desc->stencil.read_mask;
         ds_state.front.writeMask = desc->stencil.write_mask;
-        ds_state.front.reference = desc->stencil.ref;
         ds_state.back.failOp = _sg_vk_stencil_op(desc->stencil.back.fail_op);
         ds_state.back.passOp = _sg_vk_stencil_op(desc->stencil.back.pass_op);
         ds_state.back.depthFailOp = _sg_vk_stencil_op(desc->stencil.back.depth_fail_op);
         ds_state.back.compareOp = _sg_vk_compare_op(desc->stencil.back.compare);
         ds_state.back.compareMask = desc->stencil.read_mask;
         ds_state.back.writeMask = desc->stencil.write_mask;
-        ds_state.back.reference = desc->stencil.ref;
 
         _SG_STRUCT(VkPipelineColorBlendAttachmentState, att_states[SG_MAX_COLOR_ATTACHMENTS]);
         SOKOL_ASSERT(desc->color_count <= SG_MAX_COLOR_ATTACHMENTS);
@@ -24776,10 +24776,6 @@ _SOKOL_PRIVATE sg_resource_state _sg_vk_create_pipeline(_sg_pipeline_t* pip, con
         cb_state.logicOpEnable = false;
         cb_state.attachmentCount = (uint32_t)desc->color_count;
         cb_state.pAttachments = att_states;
-        cb_state.blendConstants[0] = desc->blend_color.r;
-        cb_state.blendConstants[1] = desc->blend_color.g;
-        cb_state.blendConstants[2] = desc->blend_color.b;
-        cb_state.blendConstants[3] = desc->blend_color.a;
 
         _SG_STRUCT(VkFormat, color_formats[SG_MAX_COLOR_ATTACHMENTS]);
         SOKOL_ASSERT(desc->color_count <= SG_MAX_COLOR_ATTACHMENTS);
@@ -24796,13 +24792,15 @@ _SOKOL_PRIVATE sg_resource_state _sg_vk_create_pipeline(_sg_pipeline_t* pip, con
         } else {
             rnd_state.stencilAttachmentFormat = VK_FORMAT_UNDEFINED;
         }
-        VkDynamicState dyn_states[2] = {
+        VkDynamicState dyn_states[4] = {
             VK_DYNAMIC_STATE_VIEWPORT,
             VK_DYNAMIC_STATE_SCISSOR,
+            VK_DYNAMIC_STATE_BLEND_CONSTANTS,
+            VK_DYNAMIC_STATE_STENCIL_REFERENCE,
         };
         _SG_STRUCT(VkPipelineDynamicStateCreateInfo, dyn_state);
         dyn_state.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-        dyn_state.dynamicStateCount = 2;
+        dyn_state.dynamicStateCount = 4;
         dyn_state.pDynamicStates = dyn_states;
 
         _SG_STRUCT(VkGraphicsPipelineCreateInfo, pip_create_info);
@@ -25152,6 +25150,22 @@ _SOKOL_PRIVATE void _sg_vk_apply_pipeline(_sg_pipeline_t* pip) {
         ? VK_PIPELINE_BIND_POINT_COMPUTE
         : VK_PIPELINE_BIND_POINT_GRAPHICS;
     vkCmdBindPipeline(_sg.vk.frame.cmd_buf, bindpoint, pip->vk.pip);
+    if (!pip->cmn.is_compute) {
+        vkCmdSetStencilReference(_sg.vk.frame.cmd_buf, VK_STENCIL_FRONT_AND_BACK, pip->cmn.stencil.ref);
+        vkCmdSetBlendConstants(_sg.vk.frame.cmd_buf, (const float*)&pip->cmn.blend_color);
+    }
+}
+
+_SOKOL_PRIVATE void _sg_vk_apply_stencil_ref(uint8_t ref) {
+    SOKOL_ASSERT(!_sg.cur_pass.is_compute);
+    SOKOL_ASSERT(_sg.vk.frame.cmd_buf);
+    vkCmdSetStencilReference(_sg.vk.frame.cmd_buf, VK_STENCIL_FRONT_AND_BACK, ref);
+}
+
+_SOKOL_PRIVATE void _sg_vk_apply_blend_color(sg_color c) {
+    SOKOL_ASSERT(!_sg.cur_pass.is_compute);
+    SOKOL_ASSERT(_sg.vk.frame.cmd_buf);
+    vkCmdSetBlendConstants(_sg.vk.frame.cmd_buf, (const float*)&c);
 }
 
 _SOKOL_PRIVATE bool _sg_vk_apply_bindings(_sg_bindings_ptrs_t* bnd) {
