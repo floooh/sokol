@@ -16,7 +16,14 @@
 - the sample [blend-playground](https://floooh.github.io/sokol-html5/player.html?name=blend-playground) has been updated to call `sg_apply_blend_color()` instead of
 recreating the pipeline object when the blend color changes
 
-PR: https://github.com/floooh/sokol/pull/1686
+    PR: https://github.com/floooh/sokol/pull/1686
+
+- sokol_app.h vk: fixed a gnarly wart in the vulkan swapchain code
+  (TL;DR: on some configs, frame latency may now be reduced by one frame)
+- sokol_app.h vk: fixed assert when quitting app while minimized
+  (this would attempt to destroy an already destroyed swapchain)
+
+    PR: https://github.com/floooh/sokol/pull/1688
 
 ### 22-Dec-2026
 

@@ -1897,6 +1897,8 @@ typedef struct sapp_allocator {
     _SAPP_LOGITEM_XMACRO(VULKAN_SWAPCHAIN_BIND_IMAGE_MEMORY_FAILED, "vulkan: vkBindImageMemory() for depth-stencil image failed") \
     _SAPP_LOGITEM_XMACRO(VULKAN_ACQUIRE_NEXT_IMAGE_FAILED, "vulkan: vkAcquireNextImageKHR failed") \
     _SAPP_LOGITEM_XMACRO(VULKAN_QUEUE_PRESENT_FAILED, "vulkan: vkQueuePresentKHR failed") \
+    _SAPP_LOGITEM_XMACRO(VULKAN_WAIT_FOR_FENCE_FAILED, "vulkan: vkWaitForFences failed") \
+    _SAPP_LOGITEM_XMACRO(VULKAN_FRAME_DONE_SUBMIT_FAILED, "vulkan: vkQueueSubmit for frame-done fence failed") \
     _SAPP_LOGITEM_XMACRO(IMAGE_DATA_SIZE_MISMATCH, "image data size mismatch (must be width*height*4 bytes)") \
     _SAPP_LOGITEM_XMACRO(DROPPED_FILE_PATH_TOO_LONG, "dropped file path too long (sapp_desc.max_dropped_filed_path_length)") \
     _SAPP_LOGITEM_XMACRO(CLIPBOARD_STRING_TOO_BIG, "clipboard string didn't fit into clipboard buffer") \
@@ -2821,6 +2823,7 @@ typedef struct {
 
 #if defined(SOKOL_VULKAN)
 #define _SAPP_VK_MAX_SWAPCHAIN_IMAGES (8)
+#define _SAPP_VK_NUM_ACQUIRE_SLOTS (2)
 
 typedef struct {
     VkImage img;
@@ -2848,11 +2851,12 @@ typedef struct {
     VkImageView swapchain_views[_SAPP_VK_MAX_SWAPCHAIN_IMAGES];
     _sapp_vk_swapchain_surface_t msaa;
     _sapp_vk_swapchain_surface_t depth;
-    uint32_t sync_slot;
+    uint32_t acquire_slot;
     struct {
-        VkSemaphore render_finished_sem;
         VkSemaphore present_complete_sem;
-    } sync[_SAPP_VK_MAX_SWAPCHAIN_IMAGES];
+        VkFence frame_done_fence;
+    } acquire[_SAPP_VK_NUM_ACQUIRE_SLOTS];
+    VkSemaphore render_finished_sem[_SAPP_VK_MAX_SWAPCHAIN_IMAGES];
     struct {
         PFN_vkSetDebugUtilsObjectNameEXT set_debug_utils_object_name_ext;
         PFN_vkCreateDebugUtilsMessengerEXT create_debug_utils_messenger_ext;
@@ -4778,14 +4782,10 @@ _SOKOL_PRIVATE void _sapp_vk_create_sync_objects(void) {
     VkResult res;
     _SOKOL_UNUSED(res);
     for (uint32_t i = 0; i < _sapp.vk.num_swapchain_images; i++) {
-        SOKOL_ASSERT(0 == _sapp.vk.sync[i].present_complete_sem);
-        SOKOL_ASSERT(0 == _sapp.vk.sync[i].render_finished_sem);
-        res = vkCreateSemaphore(_sapp.vk.device, &create_info, 0, &_sapp.vk.sync[i].present_complete_sem);
-        SOKOL_ASSERT((res == VK_SUCCESS) && (_sapp.vk.sync[i].present_complete_sem));
-        _sapp_vk_set_object_label(VK_OBJECT_TYPE_SEMAPHORE, (uint64_t)_sapp.vk.sync[i].present_complete_sem, "present_complete_sem");
-        res = vkCreateSemaphore(_sapp.vk.device, &create_info, 0, &_sapp.vk.sync[i].render_finished_sem);
-        SOKOL_ASSERT((res == VK_SUCCESS) && (_sapp.vk.sync[i].render_finished_sem));
-        _sapp_vk_set_object_label(VK_OBJECT_TYPE_SEMAPHORE, (uint64_t)_sapp.vk.sync[i].render_finished_sem, "render_finished_sem");
+        SOKOL_ASSERT(0 == _sapp.vk.render_finished_sem[i]);
+        res = vkCreateSemaphore(_sapp.vk.device, &create_info, 0, &_sapp.vk.render_finished_sem[i]);
+        SOKOL_ASSERT((res == VK_SUCCESS) && _sapp.vk.render_finished_sem[i]);
+        _sapp_vk_set_object_label(VK_OBJECT_TYPE_SEMAPHORE, (uint64_t)_sapp.vk.render_finished_sem[i], "render_finished_sem");
     }
 }
 
@@ -4793,14 +4793,47 @@ _SOKOL_PRIVATE void _sapp_vk_destroy_sync_objects(void) {
     SOKOL_ASSERT(_sapp.vk.device);
     SOKOL_ASSERT(_sapp.vk.num_swapchain_images > 0);
     for (uint32_t i = 0; i < _sapp.vk.num_swapchain_images; i++) {
-        SOKOL_ASSERT(_sapp.vk.sync[i].render_finished_sem);
-        if (_sapp.vk.sync[i].present_complete_sem) {
-            vkDestroySemaphore(_sapp.vk.device, _sapp.vk.sync[i].present_complete_sem, 0);
-            _sapp.vk.sync[i].present_complete_sem = 0;
+        if (_sapp.vk.render_finished_sem[i]) {
+            vkDestroySemaphore(_sapp.vk.device, _sapp.vk.render_finished_sem[i], 0);
+            _sapp.vk.render_finished_sem[i] = 0;
         }
-        if (_sapp.vk.sync[i].render_finished_sem) {
-            vkDestroySemaphore(_sapp.vk.device, _sapp.vk.sync[i].render_finished_sem, 0);
-            _sapp.vk.sync[i].render_finished_sem = 0;
+    }
+}
+
+_SOKOL_PRIVATE void _sapp_vk_create_acquire_slots(void) {
+    SOKOL_ASSERT(_sapp.vk.device);
+    _SAPP_STRUCT(VkSemaphoreCreateInfo, sem_create_info);
+    sem_create_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    // NOTE: created in signalled state, so that the first wait in _sapp_vk_swapchain_next() returns immediately
+    _SAPP_STRUCT(VkFenceCreateInfo, fence_create_info);
+    fence_create_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    fence_create_info.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+    VkResult res;
+    _SOKOL_UNUSED(res);
+    for (uint32_t i = 0; i < _SAPP_VK_NUM_ACQUIRE_SLOTS; i++) {
+        SOKOL_ASSERT(0 == _sapp.vk.acquire[i].present_complete_sem);
+        SOKOL_ASSERT(0 == _sapp.vk.acquire[i].frame_done_fence);
+        res = vkCreateSemaphore(_sapp.vk.device, &sem_create_info, 0, &_sapp.vk.acquire[i].present_complete_sem);
+        SOKOL_ASSERT((res == VK_SUCCESS) && _sapp.vk.acquire[i].present_complete_sem);
+        _sapp_vk_set_object_label(VK_OBJECT_TYPE_SEMAPHORE, (uint64_t)_sapp.vk.acquire[i].present_complete_sem, "present_complete_sem");
+        res = vkCreateFence(_sapp.vk.device, &fence_create_info, 0, &_sapp.vk.acquire[i].frame_done_fence);
+        SOKOL_ASSERT((res == VK_SUCCESS) && _sapp.vk.acquire[i].frame_done_fence);
+        _sapp_vk_set_object_label(VK_OBJECT_TYPE_FENCE, (uint64_t)_sapp.vk.acquire[i].frame_done_fence, "frame_done_fence");
+    }
+    _sapp.vk.acquire_slot = 0;
+}
+
+_SOKOL_PRIVATE void _sapp_vk_destroy_acquire_slots(void) {
+    SOKOL_ASSERT(_sapp.vk.device);
+    // NOTE: caller must have made sure that device is idle!
+    for (uint32_t i = 0; i < _SAPP_VK_NUM_ACQUIRE_SLOTS; i++) {
+        if (_sapp.vk.acquire[i].present_complete_sem) {
+            vkDestroySemaphore(_sapp.vk.device, _sapp.vk.acquire[i].present_complete_sem, 0);
+            _sapp.vk.acquire[i].present_complete_sem = 0;
+        }
+        if (_sapp.vk.acquire[i].frame_done_fence) {
+            vkDestroyFence(_sapp.vk.device, _sapp.vk.acquire[i].frame_done_fence, 0);
+            _sapp.vk.acquire[i].frame_done_fence = 0;
         }
     }
 }
@@ -4915,17 +4948,8 @@ _SOKOL_PRIVATE void _sapp_vk_swapchain_create_surface(
 }
 
 _SOKOL_PRIVATE uint32_t _sapp_vk_swapchain_min_image_count(const VkSurfaceCapabilitiesKHR* surf_caps) {
-    // FIXME: figure out why at least 3 swapchain images are required to appease the validation layer
-    // (on the Linux Intel driver, present-mode-fifo has a surf_caps.minImageCount == 3, while
-    // on Windows surf_caps.minImageCount == 2, and using this directly causes validation layer
-    // errors about the present-complete semaphore (to reproduce simply change the '= 3' below to '= 2')
     SOKOL_ASSERT(surf_caps);
-    const uint32_t required_image_count = 3;
-    uint32_t min_image_count = surf_caps->minImageCount;
-    if (min_image_count < required_image_count) {
-        min_image_count = required_image_count;
-    }
-    return min_image_count;
+    return surf_caps->minImageCount;
 }
 
 _SOKOL_PRIVATE void _sapp_vk_create_swapchain_image_view(uint32_t image_index) {
@@ -5160,13 +5184,18 @@ _SOKOL_PRIVATE void _sapp_vk_init(void) {
     _sapp_vk_create_surface();
     _sapp_vk_pick_physical_device();
     _sapp_vk_create_device();
+    _sapp_vk_create_acquire_slots();
     _sapp_vk_create_swapchain();
 }
 
 _SOKOL_PRIVATE void _sapp_vk_discard(void) {
     SOKOL_ASSERT(_sapp.vk.device);
     vkDeviceWaitIdle(_sapp.vk.device);
-    _sapp_vk_destroy_swapchain();
+    // swapchain may be invalid while window is minimized
+    if (_sapp.vk.swapchain_valid) {
+        _sapp_vk_destroy_swapchain();
+    }
+    _sapp_vk_destroy_acquire_slots();
     _sapp_vk_destroy_device();
     _sapp_vk_destroy_surface();
     #if defined(SOKOL_DEBUG)
@@ -5190,11 +5219,22 @@ _SOKOL_PRIVATE void _sapp_vk_swapchain_next(void) {
         }
     }
     SOKOL_ASSERT(_sapp.vk.swapchain);
+    // wait until the frame which last used this acquire slot is done on the GPU,
+    // this is needed before the slot's present_complete_sem can be signalled again
+    VkFence frame_done_fence = _sapp.vk.acquire[_sapp.vk.acquire_slot].frame_done_fence;
+    VkResult wait_res;
+    do {
+        wait_res = vkWaitForFences(_sapp.vk.device, 1, &frame_done_fence, VK_TRUE, UINT64_MAX);
+    } while (wait_res == VK_TIMEOUT);
+    if (wait_res != VK_SUCCESS) {
+        _SAPP_ERROR(VULKAN_WAIT_FOR_FENCE_FAILED);
+        return;
+    }
     VkResult res = vkAcquireNextImageKHR(
         _sapp.vk.device,
         _sapp.vk.swapchain,
         UINT64_MAX,     // timeout
-        _sapp.vk.sync[_sapp.vk.sync_slot].present_complete_sem, // semaphore to signal
+        _sapp.vk.acquire[_sapp.vk.acquire_slot].present_complete_sem, // semaphore to signal
         0,  // fence to signal
         &_sapp.vk.cur_swapchain_image_index);
     // NOTE: on some configs (e.g. Linux+Intel, Windows+Intel, Windows+NVIDIA) vkAcquireNextImageKHR
@@ -5225,9 +5265,9 @@ _SOKOL_PRIVATE void _sapp_vk_present(void) {
         _SAPP_STRUCT(VkPresentInfoKHR, present_info);
         present_info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
         present_info.waitSemaphoreCount = 1;
-        // NOTE: using the current swapchain image index here instead of `sync_slot` is *NOT* a bug! The render_finished_semaphore *must*
+        // NOTE: using the current swapchain image index here instead of `acquire_slot` is *NOT* a bug! The render_finished_semaphore *must*
         // be associated with the current swapchain image in case the swapchain implementation doesn't return swapchain images in order
-        present_info.pWaitSemaphores = &_sapp.vk.sync[_sapp.vk.cur_swapchain_image_index].render_finished_sem;
+        present_info.pWaitSemaphores = &_sapp.vk.render_finished_sem[_sapp.vk.cur_swapchain_image_index];
         present_info.swapchainCount = 1;
         present_info.pSwapchains = &_sapp.vk.swapchain;
         present_info.pImageIndices = &_sapp.vk.cur_swapchain_image_index;
@@ -5243,13 +5283,25 @@ _SOKOL_PRIVATE void _sapp_vk_present(void) {
     }
 }
 
+// signal the fence of the current acquire slot when all work submitted so far is done
+_SOKOL_PRIVATE void _sapp_vk_signal_frame_done(void) {
+    SOKOL_ASSERT(_sapp.vk.queue);
+    VkFence fence = _sapp.vk.acquire[_sapp.vk.acquire_slot].frame_done_fence;
+    VkResult res = vkResetFences(_sapp.vk.device, 1, &fence);
+    SOKOL_ASSERT(res == VK_SUCCESS);
+    res = vkQueueSubmit(_sapp.vk.queue, 0, 0, fence);
+    if (res != VK_SUCCESS) {
+        _SAPP_ERROR(VULKAN_FRAME_DONE_SUBMIT_FAILED);
+    }
+}
+
 _SOKOL_PRIVATE void _sapp_vk_frame(void) {
     _sapp_frame();
-    _sapp_vk_present();
-    if (_sapp.vk.swapchain_valid) {
-        SOKOL_ASSERT(_sapp.vk.num_swapchain_images > 0);
-        _sapp.vk.sync_slot = (_sapp.vk.sync_slot + 1) % _sapp.vk.num_swapchain_images;
+    if (_sapp.vk.swapchain_acquired) {
+        _sapp_vk_signal_frame_done();
+        _sapp.vk.acquire_slot = (_sapp.vk.acquire_slot + 1) % _SAPP_VK_NUM_ACQUIRE_SLOTS;
     }
+    _sapp_vk_present();
 }
 #endif // SOKOL_VULKAN
 
@@ -15038,10 +15090,8 @@ _SOKOL_PRIVATE sapp_swapchain _sapp_acquire_swapchain(void) {
         }
         res.vulkan.depth_stencil_image = (const void*) _sapp.vk.depth.img;
         res.vulkan.depth_stencil_view = (const void*) _sapp.vk.depth.view;
-        // NOTE: using the current swapchain image index here is *NOT* a bug! The render_finished_semaphore *must*
-        // be associated with its swapchain image in case the swapchain implementation doesn't return swapchain images in order
-        res.vulkan.render_finished_semaphore = _sapp.vk.sync[img_idx].render_finished_sem;
-        res.vulkan.present_complete_semaphore = _sapp.vk.sync[_sapp.vk.sync_slot].present_complete_sem;
+        res.vulkan.render_finished_semaphore = _sapp.vk.render_finished_sem[img_idx];
+        res.vulkan.present_complete_semaphore = _sapp.vk.acquire[_sapp.vk.acquire_slot].present_complete_sem;
     #endif
     #if defined(_SAPP_ANY_GL)
         res.gl.framebuffer = _sapp.gl.framebuffer;
