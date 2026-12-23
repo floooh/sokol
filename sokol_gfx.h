@@ -298,6 +298,15 @@
         Note that sg_begin_pass() will reset both the viewport and scissor
         rectangles to cover the entire framebuffer.
 
+    --- to set dynamic state (stencil-ref or blend-color)
+
+            sg_apply_stencil_ref(uint8_t sref)
+            sg_apply_blend_color(sg_color color)
+
+        Those must be called in a render pass and will change the stencil-ref
+        or blend-color of the last sg_apply_pipeline(). The next
+        sg_apply_pipeline() will then overwrite the dynamic state again.
+
     --- to populate immutable buffers and images after creation, call:
 
             sg_write_buffer_unsealed(const sg_write_buffer_desc* desc)
@@ -513,7 +522,11 @@
 
         sg_apply_viewport[f]
         sg_apply_scissor_rect[f]
+        sg_apply_stencil_ref
+        sg_apply_blend_color
         sg_draw
+        sg_draw_ex
+        sg_draw_indirect
 
     The following function may be called inside a render- or compute-pass, but
     not outside a pass:
@@ -852,13 +865,18 @@
         sg_apply_bindings()
         sg_apply_uniforms()
         sg_dispatch()
+        sg_dispatch_indirect()
 
     The following functions are disallowed inside a compute pass
     and will cause validation layer errors:
 
         sg_apply_viewport[f]()
         sg_apply_scissor_rect[f]()
+        sg_apply_stencil_ref()
+        sg_apply_blend_color()
         sg_draw()
+        sg_draw_ex()
+        sg_draw_indirect()
 
     Only special 'compute shaders' and 'compute pipelines' can be used in
     compute passes. A compute shader only has a compute-function instead
