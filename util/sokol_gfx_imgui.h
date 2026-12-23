@@ -2178,7 +2178,7 @@ _SOKOL_PRIVATE _sgimgui_str_t _sgimgui_capture_item_string(_sgimgui_t* ctx, int 
             break;
 
         case _SGIMGUI_CMD_APPLY_BLEND_COLOR:
-            _sgimgui_snprintf(&str, "%d: sg_apply_blend_color(color={%.2f, %.2f, %.2f, %.2f)",
+            _sgimgui_snprintf(&str, "%d: sg_apply_blend_color(color={%.2f, %.2f, %.2f, %.2f})",
                 index,
                 item->args.apply_blend_color.color.r,
                 item->args.apply_blend_color.color.g,
