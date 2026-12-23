@@ -18,6 +18,7 @@
 //    - views                               _sg_wgpu_create_view
 //    - passes                              _sg_wgpu_begin_pass / _sg_wgpu_end_pass
 //    - viewport and scissor                _sg_wgpu_apply_viewport / _sg_wgpu_apply_scissor_rect
+//    - dynamic stencil ref, blend color    _sg_wgpu_apply_stencil_ref / _sg_wgpu_apply_blend_color
 //    - bindings and bindgroups cache       _sg_wgpu_apply_bindings / _sg_wgpu_bindgroups_cache_*
 //    - uniforms                            _sg_wgpu_uniform_system_*
 //    - draws and dispatches                _sg_wgpu_draw / _sg_wgpu_dispatch
@@ -2800,6 +2801,159 @@ UTEST(sokol_gfx_wgpu, pipeline_apply_blend_color_and_stencil_ref) {
     sg_commit();
     sg_destroy_pipeline(pip1);
     sg_destroy_pipeline(pip0);
+    sg_destroy_shader(shd);
+    discard_swapchain(&sc);
+    teardown();
+}
+
+//== dynamic stencil ref and blend color =======================================
+static sg_pipeline make_dyn_state_pipeline(sg_shader shd, uint8_t stencil_ref, sg_color blend_color) {
+    return sg_make_pipeline(&(sg_pipeline_desc){
+        .shader = shd,
+        .layout.attrs[0].format = SG_VERTEXFORMAT_FLOAT3,
+        .depth.pixel_format = SG_PIXELFORMAT_DEPTH_STENCIL,
+        .stencil = { .enabled = true, .ref = stencil_ref },
+        .blend_color = blend_color,
+        .colors[0].pixel_format = SG_PIXELFORMAT_BGRA8,
+    });
+}
+
+static bool wgpu_blend_constant_is(sg_color c) {
+    const WGPUColor* bc = &wgpu_mock_render_pass_encoder_state()->blend_constant;
+    return (bc->r == (double)c.r) && (bc->g == (double)c.g) && (bc->b == (double)c.b) && (bc->a == (double)c.a);
+}
+
+UTEST(sokol_gfx_wgpu, apply_stencil_ref) {
+    setup();
+    swapchain_t sc = make_swapchain(64, 64, 1, true);
+    sg_shader shd = make_shader();
+    sg_pipeline pip = make_dyn_state_pipeline(shd, 3, (sg_color){0});
+    sg_buffer vbuf = make_vbuf();
+    sg_begin_pass(&(sg_pass){ .swapchain = swapchain(&sc) });
+    sg_apply_pipeline(pip);
+    const wgpu_mock_render_pass_encoder_state_t* rpe = wgpu_mock_render_pass_encoder_state();
+    T(rpe->stencil_reference == 3);
+    wgpu_mock_clear_calls();
+    sg_apply_stencil_ref(0x42);
+    T(rpe->stencil_reference == 0x42);
+    T(wgpu_mock_count_calls(F(wgpuRenderPassEncoderSetStencilReference)) == 1);
+    T(wgpu_mock_count_calls(F(wgpuRenderPassEncoderSetPipeline)) == 0);
+    T(wgpu_mock_count_calls(F(wgpuRenderPassEncoderSetBlendConstant)) == 0);
+    // a draw after the call uses the current ref
+    sg_apply_bindings(&(sg_bindings){ .vertex_buffers[0] = vbuf });
+    sg_draw(0, 3, 1);
+    T(rpe->num_draws == 1);
+    T(rpe->stencil_reference == 0x42);
+    // the same pipeline again restores the ref of the pipeline
+    sg_apply_pipeline(pip);
+    T(rpe->stencil_reference == 3);
+    T(wgpu_mock_count_calls(F(wgpuRenderPassEncoderSetPipeline)) == 1);
+    sg_end_pass();
+    sg_commit();
+    T(num_log_items == 0);
+    sg_destroy_buffer(vbuf);
+    sg_destroy_pipeline(pip);
+    sg_destroy_shader(shd);
+    discard_swapchain(&sc);
+    teardown();
+}
+
+UTEST(sokol_gfx_wgpu, apply_blend_color) {
+    setup();
+    const sg_color c0 = { 0.25f, 0.5f, 0.75f, 1.0f };
+    const sg_color c1 = { 1.0f, 0.0f, 0.5f, 0.25f };
+    swapchain_t sc = make_swapchain(64, 64, 1, true);
+    sg_shader shd = make_shader();
+    sg_pipeline pip = make_dyn_state_pipeline(shd, 0, c0);
+    sg_buffer vbuf = make_vbuf();
+    sg_begin_pass(&(sg_pass){ .swapchain = swapchain(&sc) });
+    sg_apply_pipeline(pip);
+    const wgpu_mock_render_pass_encoder_state_t* rpe = wgpu_mock_render_pass_encoder_state();
+    T(wgpu_blend_constant_is(c0));
+    wgpu_mock_clear_calls();
+    sg_apply_blend_color(c1);
+    T(wgpu_blend_constant_is(c1));
+    T(wgpu_mock_count_calls(F(wgpuRenderPassEncoderSetBlendConstant)) == 1);
+    T(wgpu_mock_count_calls(F(wgpuRenderPassEncoderSetPipeline)) == 0);
+    T(wgpu_mock_count_calls(F(wgpuRenderPassEncoderSetStencilReference)) == 0);
+    // a draw after the call uses the current blend color
+    sg_apply_bindings(&(sg_bindings){ .vertex_buffers[0] = vbuf });
+    sg_draw(0, 3, 1);
+    T(rpe->num_draws == 1);
+    T(wgpu_blend_constant_is(c1));
+    // the same pipeline again restores the blend color of the pipeline
+    sg_apply_pipeline(pip);
+    T(wgpu_blend_constant_is(c0));
+    T(wgpu_mock_count_calls(F(wgpuRenderPassEncoderSetPipeline)) == 1);
+    sg_end_pass();
+    sg_commit();
+    T(num_log_items == 0);
+    sg_destroy_buffer(vbuf);
+    sg_destroy_pipeline(pip);
+    sg_destroy_shader(shd);
+    discard_swapchain(&sc);
+    teardown();
+}
+
+// calls which fail validation or are skipped don't reach the WebGPU backend
+UTEST(sokol_gfx_wgpu, apply_stencil_ref_blend_color_validation_skips_backend) {
+    setup();
+    swapchain_t sc = make_swapchain(64, 64, 1, true);
+    sg_shader shd = make_shader();
+    sg_shader cshd = make_compute_shader();
+    sg_pipeline pip = make_dyn_state_pipeline(shd, 3, (sg_color){0});
+    sg_pipeline failed_pip = sg_alloc_pipeline();
+    sg_fail_pipeline(failed_pip);
+    sg_pipeline cpip = sg_make_pipeline(&(sg_pipeline_desc){ .compute = true, .shader = cshd });
+    wgpu_mock_clear_calls();
+    // outside a pass
+    sg_apply_stencil_ref(1);
+    sg_apply_blend_color((sg_color){ 1.0f, 1.0f, 1.0f, 1.0f });
+    T(num_log_items == 0);
+    sg_begin_pass(&(sg_pass){ .swapchain = swapchain(&sc) });
+    // no pipeline applied
+    sg_apply_stencil_ref(1);
+    T(logged(SG_LOGITEM_VALIDATE_ASREF_NO_PIPELINE));
+    sg_apply_blend_color((sg_color){ 1.0f, 1.0f, 1.0f, 1.0f });
+    T(logged(SG_LOGITEM_VALIDATE_ABC_NO_PIPELINE));
+    T(wgpu_mock_count_calls(F(wgpuRenderPassEncoderSetStencilReference)) == 0);
+    T(wgpu_mock_count_calls(F(wgpuRenderPassEncoderSetBlendConstant)) == 0);
+    // a failed pipeline after a valid pipeline
+    sg_apply_pipeline(pip);
+    sg_apply_pipeline(failed_pip);
+    wgpu_mock_clear_calls();
+    reset_log();
+    sg_apply_stencil_ref(2);
+    sg_apply_blend_color((sg_color){ 1.0f, 1.0f, 1.0f, 1.0f });
+    T(num_log_items == 0);
+    T(wgpu_mock_count_calls(F(wgpuRenderPassEncoderSetStencilReference)) == 0);
+    T(wgpu_mock_count_calls(F(wgpuRenderPassEncoderSetBlendConstant)) == 0);
+    // a destroyed pipeline
+    sg_apply_pipeline(pip);
+    sg_destroy_pipeline(pip);
+    wgpu_mock_clear_calls();
+    sg_apply_stencil_ref(2);
+    T(logged(SG_LOGITEM_VALIDATE_ASREF_PIPELINE_ALIVE));
+    sg_apply_blend_color((sg_color){ 1.0f, 1.0f, 1.0f, 1.0f });
+    T(logged(SG_LOGITEM_VALIDATE_ABC_PIPELINE_ALIVE));
+    T(wgpu_mock_count_calls(F(wgpuRenderPassEncoderSetStencilReference)) == 0);
+    T(wgpu_mock_count_calls(F(wgpuRenderPassEncoderSetBlendConstant)) == 0);
+    sg_end_pass();
+    // in a compute pass
+    sg_begin_pass(&(sg_pass){ .compute = true });
+    sg_apply_pipeline(cpip);
+    reset_log();
+    sg_apply_stencil_ref(2);
+    T(logged(SG_LOGITEM_VALIDATE_ASREF_RENDERPASS_EXPECTED));
+    sg_apply_blend_color((sg_color){ 1.0f, 1.0f, 1.0f, 1.0f });
+    T(logged(SG_LOGITEM_VALIDATE_ABC_RENDERPASS_EXPECTED));
+    T(wgpu_mock_count_calls(F(wgpuRenderPassEncoderSetStencilReference)) == 0);
+    T(wgpu_mock_count_calls(F(wgpuRenderPassEncoderSetBlendConstant)) == 0);
+    sg_end_pass();
+    sg_commit();
+    sg_destroy_pipeline(cpip);
+    sg_destroy_pipeline(failed_pip);
+    sg_destroy_shader(cshd);
     sg_destroy_shader(shd);
     discard_swapchain(&sc);
     teardown();

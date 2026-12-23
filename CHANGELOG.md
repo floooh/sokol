@@ -1,5 +1,23 @@
 ## Updates
 
+### 23-Dec-2026
+
+- sokol_gfx.h: new 'dynamic state' functions `sg_apply_stencil_ref(uint8_t sref)`
+  and `sg_apply_blend_color(sg_color color)` (this is the only pipeline state
+  that's dynamic in all backend 3D APIs). Both stencil-ref and blend-color
+  are still part of `sg_pipeline` objects, the new functions should be called
+  after an `sg_apply_pipeline()` and the updated stencil-ref and blend-color
+  are valid until the next call to `sg_apply_pipeline()`.
+- sokol_cmdbuf.h: likewise, new functions `scb_apply_stencil_ref()` and
+  `scb_apply_blend_color()`.
+- a new sample (and actually first sample which uses stencil buffer features):
+  [stencilref-sapp](https://floooh.github.io/sokol-html5/player.html?name=stencilref),
+  this uses the new `sg_apply_stencil_ref()` call
+- the sample [blend-playground](https://floooh.github.io/sokol-html5/player.html?name=blend-playground) has been updated to call `sg_apply_blend_color()` instead of
+recreating the pipeline object when the blend color changes
+
+PR: https://github.com/floooh/sokol/pull/1686
+
 ### 22-Dec-2026
 
 - sokol_fetch.h android: sokol-fetch can now load data through the Android

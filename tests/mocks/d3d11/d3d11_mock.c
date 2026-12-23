@@ -461,8 +461,19 @@ static void ctx_OMSetRenderTargetsAndUnorderedAccessViews(ID3D11DeviceContext* s
     call->args[2] = num_rtvs;
 }
 static void ctx_RSSetState(ID3D11DeviceContext* self, ID3D11RasterizerState* rs)                                                                                                              { (void)self; (void)rs; }
-static void ctx_OMSetDepthStencilState(ID3D11DeviceContext* self, ID3D11DepthStencilState* dss, UINT ref)                                                                                     { (void)self; (void)dss; (void)ref; }
-static void ctx_OMSetBlendState(ID3D11DeviceContext* self, ID3D11BlendState* bs, const FLOAT bf[4], UINT mask)                                                                                { (void)self; (void)bs; (void)bf; (void)mask; }
+static void ctx_OMSetDepthStencilState(ID3D11DeviceContext* self, ID3D11DepthStencilState* dss, UINT ref) {
+    (void)self;
+    d3d11_mock_call_t* call = mock_record(D3D11_MOCK_CALL_OM_SET_DEPTH_STENCIL_STATE);
+    call->dst = dss;
+    call->args[0] = ref;
+}
+static void ctx_OMSetBlendState(ID3D11DeviceContext* self, ID3D11BlendState* bs, const FLOAT bf[4], UINT mask) {
+    (void)self;
+    d3d11_mock_call_t* call = mock_record(D3D11_MOCK_CALL_OM_SET_BLEND_STATE);
+    call->dst = bs;
+    call->args[0] = mask;
+    mock_snapshot(call, bf, 4 * sizeof(FLOAT));
+}
 static void ctx_IASetVertexBuffers(ID3D11DeviceContext* self, UINT s, UINT n, ID3D11Buffer* const* bufs, const UINT* strides, const UINT* offsets) {
     (void)self;
     d3d11_mock_call_t* call = mock_record(D3D11_MOCK_CALL_IA_SET_VERTEX_BUFFERS);

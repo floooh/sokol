@@ -26,6 +26,7 @@
 //    - compute passes                      _sg_mtl_begin_compute_pass
 //    - render state                        _sg_mtl_apply_viewport / _sg_mtl_apply_scissor_rect
 //    - resource bindings                   _sg_mtl_apply_pipeline / _sg_mtl_apply_bindings
+//    - dynamic stencil ref, blend color    _sg_mtl_apply_stencil_ref / _sg_mtl_apply_blend_color
 //    - uniform updates                     _sg_mtl_apply_uniforms / _sg_mtl_bind_uniform_buffers
 //    - draws and dispatches                _sg_mtl_draw_ex / _sg_mtl_dispatch
 //    - indirect draws and dispatches       _sg_mtl_draw_indirect / _sg_mtl_dispatch_indirect
@@ -2169,6 +2170,150 @@ UTEST(sokol_gfx_metal, apply_pipeline) {
     const int num_calls = metal_mock_count_calls(METAL_MOCK_FUNC_setRenderPipelineState);
     sg_apply_pipeline(pip);
     T(metal_mock_count_calls(METAL_MOCK_FUNC_setRenderPipelineState) == num_calls);
+    sg_end_pass();
+    sg_commit();
+    teardown();
+    discard_swapchain(&sc);
+}
+
+static sg_pipeline make_dyn_state_pipeline(sg_shader shd, uint8_t stencil_ref, sg_color blend_color) {
+    return sg_make_pipeline(&(sg_pipeline_desc){
+        .shader = shd,
+        .layout.attrs[0].format = SG_VERTEXFORMAT_FLOAT3,
+        .colors[0].pixel_format = SG_PIXELFORMAT_BGRA8,
+        .depth.pixel_format = SG_PIXELFORMAT_DEPTH_STENCIL,
+        .stencil = { .enabled = true, .ref = stencil_ref },
+        .blend_color = blend_color,
+    });
+}
+
+static bool mtl_blend_color_is(sg_color c) {
+    const float* bc = metal_mock_render_encoder_state()->blend_color;
+    return (bc[0] == c.r) && (bc[1] == c.g) && (bc[2] == c.b) && (bc[3] == c.a);
+}
+
+UTEST(sokol_gfx_metal, apply_stencil_ref) {
+    setup();
+    swapchain_t sc = make_swapchain(64, 32, 1, true);
+    sg_shader shd = make_shader();
+    sg_pipeline pip = make_dyn_state_pipeline(shd, 3, (sg_color){0});
+    sg_begin_pass(&(sg_pass){ .swapchain = swapchain(&sc) });
+    sg_apply_pipeline(pip);
+    const metal_mock_render_encoder_state_t* state = metal_mock_render_encoder_state();
+    T(state->stencil_ref == 3);
+    metal_mock_clear_calls();
+    sg_apply_stencil_ref(0x42);
+    T(state->stencil_ref == 0x42);
+    T(metal_mock_count_calls(METAL_MOCK_FUNC_setStencilReferenceValue) == 1);
+    T(metal_mock_count_calls(METAL_MOCK_FUNC_setRenderPipelineState) == 0);
+    T(metal_mock_count_calls(METAL_MOCK_FUNC_setDepthStencilState) == 0);
+    T(sg_query_stats().cur_frame.metal.pipeline.num_set_stencil_reference_value > 0);
+    // a draw after the call uses the current ref
+    sg_apply_bindings(&(sg_bindings){ .vertex_buffers[0] = make_vbuf() });
+    sg_draw(0, 3, 1);
+    T(metal_mock_count_calls(METAL_MOCK_FUNC_drawPrimitives) == 1);
+    T(state->stencil_ref == 0x42);
+    // the same pipeline again is not filtered and restores the ref of the pipeline
+    sg_apply_pipeline(pip);
+    T(state->stencil_ref == 3);
+    T(metal_mock_count_calls(METAL_MOCK_FUNC_setRenderPipelineState) == 1);
+    // after that the frontend state cache works again
+    sg_apply_pipeline(pip);
+    T(metal_mock_count_calls(METAL_MOCK_FUNC_setRenderPipelineState) == 1);
+    sg_end_pass();
+    sg_commit();
+    T(num_log_items == 0);
+    teardown();
+    discard_swapchain(&sc);
+}
+
+UTEST(sokol_gfx_metal, apply_blend_color) {
+    setup();
+    const sg_color c0 = { 0.1f, 0.2f, 0.3f, 0.4f };
+    const sg_color c1 = { 0.5f, 0.6f, 0.7f, 0.8f };
+    swapchain_t sc = make_swapchain(64, 32, 1, true);
+    sg_shader shd = make_shader();
+    sg_pipeline pip = make_dyn_state_pipeline(shd, 0, c0);
+    sg_begin_pass(&(sg_pass){ .swapchain = swapchain(&sc) });
+    sg_apply_pipeline(pip);
+    T(mtl_blend_color_is(c0));
+    metal_mock_clear_calls();
+    sg_apply_blend_color(c1);
+    T(mtl_blend_color_is(c1));
+    T(metal_mock_count_calls(METAL_MOCK_FUNC_setBlendColor) == 1);
+    T(metal_mock_count_calls(METAL_MOCK_FUNC_setRenderPipelineState) == 0);
+    T(sg_query_stats().cur_frame.metal.pipeline.num_set_blend_color > 0);
+    // a draw after the call uses the current blend color
+    sg_apply_bindings(&(sg_bindings){ .vertex_buffers[0] = make_vbuf() });
+    sg_draw(0, 3, 1);
+    T(metal_mock_count_calls(METAL_MOCK_FUNC_drawPrimitives) == 1);
+    T(mtl_blend_color_is(c1));
+    // the same pipeline again is not filtered and restores the blend color of the pipeline
+    sg_apply_pipeline(pip);
+    T(mtl_blend_color_is(c0));
+    T(metal_mock_count_calls(METAL_MOCK_FUNC_setRenderPipelineState) == 1);
+    sg_apply_pipeline(pip);
+    T(metal_mock_count_calls(METAL_MOCK_FUNC_setRenderPipelineState) == 1);
+    sg_end_pass();
+    sg_commit();
+    T(num_log_items == 0);
+    teardown();
+    discard_swapchain(&sc);
+}
+
+// calls which fail validation or are skipped don't reach the Metal backend
+UTEST(sokol_gfx_metal, apply_stencil_ref_blend_color_validation_skips_backend) {
+    setup();
+    swapchain_t sc = make_swapchain(64, 32, 1, true);
+    sg_shader shd = make_shader();
+    sg_pipeline pip = make_dyn_state_pipeline(shd, 3, (sg_color){0});
+    sg_pipeline failed_pip = sg_alloc_pipeline();
+    sg_fail_pipeline(failed_pip);
+    sg_pipeline cpip = sg_make_pipeline(&(sg_pipeline_desc){ .shader = make_compute_shader(), .compute = true });
+    metal_mock_clear_calls();
+    // outside a pass
+    sg_apply_stencil_ref(1);
+    sg_apply_blend_color((sg_color){ 1.0f, 1.0f, 1.0f, 1.0f });
+    T(num_log_items == 0);
+    sg_begin_pass(&(sg_pass){ .swapchain = swapchain(&sc) });
+    // no pipeline applied
+    sg_apply_stencil_ref(1);
+    T(logged(SG_LOGITEM_VALIDATE_ASREF_NO_PIPELINE));
+    sg_apply_blend_color((sg_color){ 1.0f, 1.0f, 1.0f, 1.0f });
+    T(logged(SG_LOGITEM_VALIDATE_ABC_NO_PIPELINE));
+    T(metal_mock_count_calls(METAL_MOCK_FUNC_setStencilReferenceValue) == 0);
+    T(metal_mock_count_calls(METAL_MOCK_FUNC_setBlendColor) == 0);
+    // a failed pipeline after a valid pipeline
+    sg_apply_pipeline(pip);
+    sg_apply_pipeline(failed_pip);
+    metal_mock_clear_calls();
+    reset_log();
+    sg_apply_stencil_ref(2);
+    sg_apply_blend_color((sg_color){ 1.0f, 1.0f, 1.0f, 1.0f });
+    T(num_log_items == 0);
+    T(metal_mock_count_calls(METAL_MOCK_FUNC_setStencilReferenceValue) == 0);
+    T(metal_mock_count_calls(METAL_MOCK_FUNC_setBlendColor) == 0);
+    // a destroyed pipeline
+    sg_apply_pipeline(pip);
+    sg_destroy_pipeline(pip);
+    metal_mock_clear_calls();
+    sg_apply_stencil_ref(2);
+    T(logged(SG_LOGITEM_VALIDATE_ASREF_PIPELINE_ALIVE));
+    sg_apply_blend_color((sg_color){ 1.0f, 1.0f, 1.0f, 1.0f });
+    T(logged(SG_LOGITEM_VALIDATE_ABC_PIPELINE_ALIVE));
+    T(metal_mock_count_calls(METAL_MOCK_FUNC_setStencilReferenceValue) == 0);
+    T(metal_mock_count_calls(METAL_MOCK_FUNC_setBlendColor) == 0);
+    sg_end_pass();
+    // in a compute pass
+    sg_begin_pass(&(sg_pass){ .compute = true });
+    sg_apply_pipeline(cpip);
+    reset_log();
+    sg_apply_stencil_ref(2);
+    T(logged(SG_LOGITEM_VALIDATE_ASREF_RENDERPASS_EXPECTED));
+    sg_apply_blend_color((sg_color){ 1.0f, 1.0f, 1.0f, 1.0f });
+    T(logged(SG_LOGITEM_VALIDATE_ABC_RENDERPASS_EXPECTED));
+    T(metal_mock_count_calls(METAL_MOCK_FUNC_setStencilReferenceValue) == 0);
+    T(metal_mock_count_calls(METAL_MOCK_FUNC_setBlendColor) == 0);
     sg_end_pass();
     sg_commit();
     teardown();

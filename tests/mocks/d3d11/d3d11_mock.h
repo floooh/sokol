@@ -45,8 +45,8 @@ extern void d3d11_mock_fail_next_map(int n);
 /* ---- call recording --------------------------------------------------------
    Every resource-creating device call and the 'interesting' context calls
    (copies, updates, map/unmap, draws, clears, resolves, ...) are appended to
-   a call log in submission order. Pure state setters are not recorded. The
-   log is cleared by d3d11_mock_reset() and d3d11_mock_clear_calls(). */
+   a call log in submission order. Most pure state setters are not recorded.
+   The log is cleared by d3d11_mock_reset() and d3d11_mock_clear_calls(). */
 typedef enum d3d11_mock_call_kind_t {
     D3D11_MOCK_CALL_NONE = 0,
     /* ID3D11Device */
@@ -65,6 +65,10 @@ typedef enum d3d11_mock_call_kind_t {
     /* ID3D11DeviceContext */
     D3D11_MOCK_CALL_CLEAR_STATE,
     D3D11_MOCK_CALL_OM_SET_RENDER_TARGETS,
+    /* dst=state object, args[0]=StencilRef */
+    D3D11_MOCK_CALL_OM_SET_DEPTH_STENCIL_STATE,
+    /* dst=state object, args[0]=SampleMask, data=BlendFactor (4 floats) */
+    D3D11_MOCK_CALL_OM_SET_BLEND_STATE,
     D3D11_MOCK_CALL_IA_SET_VERTEX_BUFFERS,
     D3D11_MOCK_CALL_IA_SET_INDEX_BUFFER,
     D3D11_MOCK_CALL_CLEAR_RENDER_TARGET_VIEW,

@@ -439,6 +439,8 @@ typedef enum {
     _SGIMGUI_CMD_APPLY_PIPELINE,
     _SGIMGUI_CMD_APPLY_BINDINGS,
     _SGIMGUI_CMD_APPLY_UNIFORMS,
+    _SGIMGUI_CMD_APPLY_STENCIL_REF,
+    _SGIMGUI_CMD_APPLY_BLEND_COLOR,
     _SGIMGUI_CMD_DRAW,
     _SGIMGUI_CMD_DRAW_EX,
     _SGIMGUI_CMD_DRAW_INDIRECT,
@@ -614,6 +616,14 @@ typedef struct {
     sg_pipeline pipeline;   /* the pipeline which was active at this call */
     size_t ubuf_pos;        /* start of copied data in capture buffer */
 } _sgimgui_args_apply_uniforms_t;
+
+typedef struct {
+    uint8_t ref;
+} _sgimgui_args_apply_stencil_ref_t;
+
+typedef struct {
+    sg_color color;
+} _sgimgui_args_apply_blend_color_t;
 
 typedef struct {
     int base_element;
@@ -797,6 +807,8 @@ typedef union {
     _sgimgui_args_apply_pipeline_t apply_pipeline;
     _sgimgui_args_apply_bindings_t apply_bindings;
     _sgimgui_args_apply_uniforms_t apply_uniforms;
+    _sgimgui_args_apply_stencil_ref_t apply_stencil_ref;
+    _sgimgui_args_apply_blend_color_t apply_blend_color;
     _sgimgui_args_draw_t draw;
     _sgimgui_args_draw_ex_t draw_ex;
     _sgimgui_args_draw_indirect_t draw_indirect;
@@ -2161,6 +2173,19 @@ _SOKOL_PRIVATE _sgimgui_str_t _sgimgui_capture_item_string(_sgimgui_t* ctx, int 
                 item->args.apply_uniforms.data_size);
             break;
 
+        case _SGIMGUI_CMD_APPLY_STENCIL_REF:
+            _sgimgui_snprintf(&str, "%d: sg_apply_stencil_ref(ref=0x%02X)", index, item->args.apply_stencil_ref.ref);
+            break;
+
+        case _SGIMGUI_CMD_APPLY_BLEND_COLOR:
+            _sgimgui_snprintf(&str, "%d: sg_apply_blend_color(color={%.2f, %.2f, %.2f, %.2f})",
+                index,
+                item->args.apply_blend_color.color.r,
+                item->args.apply_blend_color.color.g,
+                item->args.apply_blend_color.color.b,
+                item->args.apply_blend_color.color.a);
+            break;
+
         case _SGIMGUI_CMD_DRAW:
             _sgimgui_snprintf(&str, "%d: sg_draw(base_element=%d, num_elements=%d, num_instances=%d)",
                 index,
@@ -2904,6 +2929,34 @@ _SOKOL_PRIVATE void _sgimgui_apply_uniforms(int ub_slot, const sg_range* data, v
     }
     if (ctx->hooks.apply_uniforms) {
         ctx->hooks.apply_uniforms(ub_slot, data, ctx->hooks.user_data);
+    }
+}
+
+_SOKOL_PRIVATE void _sgimgui_apply_stencil_ref(uint8_t ref, void* user_data) {
+    _sgimgui_t* ctx = (_sgimgui_t*)user_data;
+    SOKOL_ASSERT(ctx);
+    _sgimgui_capture_item_t* item = _sgimgui_capture_next_write_item(ctx);
+    if (item) {
+        item->cmd = _SGIMGUI_CMD_APPLY_STENCIL_REF;
+        item->color = _SGIMGUI_COLOR_APPLY;
+        item->args.apply_stencil_ref.ref = ref;
+    }
+    if (ctx->hooks.apply_stencil_ref) {
+        ctx->hooks.apply_stencil_ref(ref, ctx->hooks.user_data);
+    }
+}
+
+_SOKOL_PRIVATE void _sgimgui_apply_blend_color(sg_color color, void* user_data) {
+    _sgimgui_t* ctx = (_sgimgui_t*)user_data;
+    SOKOL_ASSERT(ctx);
+    _sgimgui_capture_item_t* item = _sgimgui_capture_next_write_item(ctx);
+    if (item) {
+        item->cmd = _SGIMGUI_CMD_APPLY_BLEND_COLOR;
+        item->color = _SGIMGUI_COLOR_APPLY;
+        item->args.apply_blend_color.color = color;
+    }
+    if (ctx->hooks.apply_blend_color) {
+        ctx->hooks.apply_blend_color(color, ctx->hooks.user_data);
     }
 }
 
@@ -4736,6 +4789,8 @@ _SOKOL_PRIVATE void _sgimgui_draw_capture_panel(_sgimgui_t* ctx) {
         case _SGIMGUI_CMD_APPLY_UNIFORMS:
             _sgimgui_draw_uniforms_panel(ctx, &item->args.apply_uniforms);
             break;
+        case _SGIMGUI_CMD_APPLY_STENCIL_REF:
+        case _SGIMGUI_CMD_APPLY_BLEND_COLOR:
         case _SGIMGUI_CMD_DRAW:
         case _SGIMGUI_CMD_DRAW_EX:
         case _SGIMGUI_CMD_DISPATCH:
@@ -4943,6 +4998,8 @@ _SOKOL_PRIVATE void _sgimgui_draw_frame_stats_panel(_sgimgui_t* ctx) {
         _sgimgui_frame_stats(prev_frame.num_apply_pipeline);
         _sgimgui_frame_stats(prev_frame.num_apply_bindings);
         _sgimgui_frame_stats(prev_frame.num_apply_uniforms);
+        _sgimgui_frame_stats(prev_frame.num_apply_stencil_ref);
+        _sgimgui_frame_stats(prev_frame.num_apply_blend_color);
         _sgimgui_frame_stats(prev_frame.num_draw);
         _sgimgui_frame_stats(prev_frame.num_draw_ex);
         _sgimgui_frame_stats(prev_frame.num_draw_indirect);
@@ -5200,6 +5257,8 @@ SOKOL_API_IMPL void sgimgui_setup(const sgimgui_desc_t* desc) {
     hooks.apply_pipeline = _sgimgui_apply_pipeline;
     hooks.apply_bindings = _sgimgui_apply_bindings;
     hooks.apply_uniforms = _sgimgui_apply_uniforms;
+    hooks.apply_stencil_ref = _sgimgui_apply_stencil_ref;
+    hooks.apply_blend_color = _sgimgui_apply_blend_color;
     hooks.draw = _sgimgui_draw;
     hooks.draw_ex = _sgimgui_draw_ex;
     hooks.draw_indirect = _sgimgui_draw_indirect;

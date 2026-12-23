@@ -298,6 +298,15 @@
         Note that sg_begin_pass() will reset both the viewport and scissor
         rectangles to cover the entire framebuffer.
 
+    --- to set dynamic state (stencil-ref or blend-color)
+
+            sg_apply_stencil_ref(uint8_t sref)
+            sg_apply_blend_color(sg_color color)
+
+        Those must be called in a render pass and will change the stencil-ref
+        or blend-color of the last sg_apply_pipeline(). The next
+        sg_apply_pipeline() will then overwrite the dynamic state again.
+
     --- to populate immutable buffers and images after creation, call:
 
             sg_write_buffer_unsealed(const sg_write_buffer_desc* desc)
@@ -513,7 +522,11 @@
 
         sg_apply_viewport[f]
         sg_apply_scissor_rect[f]
+        sg_apply_stencil_ref
+        sg_apply_blend_color
         sg_draw
+        sg_draw_ex
+        sg_draw_indirect
 
     The following function may be called inside a render- or compute-pass, but
     not outside a pass:
@@ -852,13 +865,18 @@
         sg_apply_bindings()
         sg_apply_uniforms()
         sg_dispatch()
+        sg_dispatch_indirect()
 
     The following functions are disallowed inside a compute pass
     and will cause validation layer errors:
 
         sg_apply_viewport[f]()
         sg_apply_scissor_rect[f]()
+        sg_apply_stencil_ref()
+        sg_apply_blend_color()
         sg_draw()
+        sg_draw_ex()
+        sg_draw_indirect()
 
     Only special 'compute shaders' and 'compute pipelines' can be used in
     compute passes. A compute shader only has a compute-function instead
@@ -5027,6 +5045,8 @@ typedef struct sg_trace_hooks {
     void (*apply_pipeline)(sg_pipeline pip, void* user_data);
     void (*apply_bindings)(const sg_bindings* bindings, void* user_data);
     void (*apply_uniforms)(int ub_index, const sg_range* data, void* user_data);
+    void (*apply_stencil_ref)(uint8_t ref, void* user_data);
+    void (*apply_blend_color)(sg_color color, void* user_data);
     void (*draw)(int base_element, int num_elements, int num_instances, void* user_data);
     void (*draw_ex)(int base_element, int num_elements, int num_instances, int base_vertex, int base_instance, void* user_data);
     void (*draw_indirect)(sg_buffer buf, int offset, void* user_data);
@@ -5332,6 +5352,8 @@ typedef struct sg_frame_stats {
     uint32_t num_apply_viewport;
     uint32_t num_apply_scissor_rect;
     uint32_t num_apply_pipeline;
+    uint32_t num_apply_stencil_ref;
+    uint32_t num_apply_blend_color;
     uint32_t num_apply_bindings;
     uint32_t num_apply_uniforms;
     uint32_t num_draw;
@@ -5889,6 +5911,12 @@ typedef struct sg_stats {
     _SG_LOGITEM_XMACRO(VALIDATE_AU_PIPELINE_SHADER_ALIVE, "sg_apply_uniforms: shader associated with currently applied pipeline is no longer alive") \
     _SG_LOGITEM_XMACRO(VALIDATE_AU_PIPELINE_SHADER_VALID, "sg_apply_uniforms: shader associated with currently applied pipeline is not in valid state") \
     _SG_LOGITEM_XMACRO(VALIDATE_AU_SIZE, "sg_apply_uniforms: data size doesn't match declared uniform block size") \
+    _SG_LOGITEM_XMACRO(VALIDATE_ASREF_RENDERPASS_EXPECTED, "sg_apply_stencil_ref: must be called in a render pass") \
+    _SG_LOGITEM_XMACRO(VALIDATE_ASREF_NO_PIPELINE, "sg_apply_stencil_ref: must be called after sg_apply_pipeline()") \
+    _SG_LOGITEM_XMACRO(VALIDATE_ASREF_PIPELINE_ALIVE, "sg_apply_stencil_ref: currently applied pipeline object no longer alive") \
+    _SG_LOGITEM_XMACRO(VALIDATE_ABC_RENDERPASS_EXPECTED, "sg_apply_blend_color: must be called in a render pass") \
+    _SG_LOGITEM_XMACRO(VALIDATE_ABC_NO_PIPELINE, "sg_apply_blend_color: must be called after sg_apply_pipeline()") \
+    _SG_LOGITEM_XMACRO(VALIDATE_ABC_PIPELINE_ALIVE, "sg_apply_blend_color: currently applied pipeline object no longer alive") \
     _SG_LOGITEM_XMACRO(VALIDATE_DRAW_RENDERPASS_EXPECTED, "sg_draw: must be called in a render pass") \
     _SG_LOGITEM_XMACRO(VALIDATE_DRAW_BASEELEMENT_GE_ZERO, "sg_draw: base_element cannot be < 0") \
     _SG_LOGITEM_XMACRO(VALIDATE_DRAW_NUMELEMENTS_GE_ZERO, "sg_draw: num_elements cannot be < 0") \
@@ -6333,6 +6361,8 @@ SOKOL_GFX_API_DECL void sg_apply_scissor_rectf(float x, float y, float width, fl
 SOKOL_GFX_API_DECL void sg_apply_pipeline(sg_pipeline pip);
 SOKOL_GFX_API_DECL void sg_apply_bindings(const sg_bindings* bindings);
 SOKOL_GFX_API_DECL void sg_apply_uniforms(int ub_slot, const sg_range* data);
+SOKOL_GFX_API_DECL void sg_apply_stencil_ref(uint8_t sref);
+SOKOL_GFX_API_DECL void sg_apply_blend_color(sg_color color);
 SOKOL_GFX_API_DECL void sg_draw(int base_element, int num_elements, int num_instances);
 SOKOL_GFX_API_DECL void sg_draw_ex(int base_element, int num_elements, int num_instances, int base_vertex, int base_instance);
 SOKOL_GFX_API_DECL void sg_draw_indirect(sg_buffer buf, int offset);
@@ -6671,12 +6701,6 @@ inline void sg_copy_image_to_image(const sg_copy_image_to_image_desc& desc) { re
 #endif
 #endif // SOKOL_GFX_INCLUDED
 
-// ██ ███    ███ ██████  ██      ███████ ███    ███ ███████ ███    ██ ████████  █████  ████████ ██  ██████  ███    ██
-// ██ ████  ████ ██   ██ ██      ██      ████  ████ ██      ████   ██    ██    ██   ██    ██    ██ ██    ██ ████   ██
-// ██ ██ ████ ██ ██████  ██      █████   ██ ████ ██ █████   ██ ██  ██    ██    ███████    ██    ██ ██    ██ ██ ██  ██
-// ██ ██  ██  ██ ██      ██      ██      ██  ██  ██ ██      ██  ██ ██    ██    ██   ██    ██    ██ ██    ██ ██  ██ ██
-// ██ ██      ██ ██      ███████ ███████ ██      ██ ███████ ██   ████    ██    ██   ██    ██    ██  ██████  ██   ████
-//
 // >>implementation
 #ifdef SOKOL_GFX_IMPL
 #define SOKOL_GFX_IMPL_INCLUDED (1)
@@ -7367,12 +7391,6 @@ inline void sg_copy_image_to_image(const sg_copy_image_to_image_desc& desc) { re
     #endif
 #endif
 
-// ███████ ████████ ██████  ██    ██  ██████ ████████ ███████
-// ██         ██    ██   ██ ██    ██ ██         ██    ██
-// ███████    ██    ██████  ██    ██ ██         ██    ███████
-//      ██    ██    ██   ██ ██    ██ ██         ██         ██
-// ███████    ██    ██   ██  ██████   ██████    ██    ███████
-//
 // >>structs
 
 typedef struct { int x, y, w, h; } _sg_recti_t;
@@ -8642,12 +8660,6 @@ typedef struct {
 } _sg_state_t;
 static _sg_state_t _sg;
 
-// ██       ██████   ██████   ██████  ██ ███    ██  ██████
-// ██      ██    ██ ██       ██       ██ ████   ██ ██
-// ██      ██    ██ ██   ███ ██   ███ ██ ██ ██  ██ ██   ███
-// ██      ██    ██ ██    ██ ██    ██ ██ ██  ██ ██ ██    ██
-// ███████  ██████   ██████   ██████  ██ ██   ████  ██████
-//
 // >>logging
 #if defined(SOKOL_DEBUG)
 #define _SG_LOGITEM_XMACRO(item,msg) #item ": " msg,
@@ -8682,12 +8694,6 @@ static void _sg_log(sg_log_item log_item, uint32_t log_level, const char* msg, u
     }
 }
 
-// ███    ███ ███████ ███    ███  ██████  ██████  ██    ██
-// ████  ████ ██      ████  ████ ██    ██ ██   ██  ██  ██
-// ██ ████ ██ █████   ██ ████ ██ ██    ██ ██████    ████
-// ██  ██  ██ ██      ██  ██  ██ ██    ██ ██   ██    ██
-// ██      ██ ███████ ██      ██  ██████  ██   ██    ██
-//
 // >>memory
 
 _SOKOL_PRIVATE int _sg_roundup_pow2(int val, int round_to) {
@@ -8779,12 +8785,6 @@ _SOKOL_PRIVATE void _sg_strcpy(_sg_str_t* dst, const char* src) {
     }
 }
 
-// ██████   ██████   ██████  ██
-// ██   ██ ██    ██ ██    ██ ██
-// ██████  ██    ██ ██    ██ ██
-// ██      ██    ██ ██    ██ ██
-// ██       ██████   ██████  ███████
-//
 // >>pool
 _SOKOL_PRIVATE void _sg_pool_init(_sg_pool_t* pool, int num) {
     SOKOL_ASSERT(pool && (num >= 1));
@@ -9085,12 +9085,6 @@ _SOKOL_PRIVATE _sg_view_t* _sg_lookup_view(uint32_t view_id) {
     return 0;
 }
 
-// ████████ ██████   █████   ██████ ██   ██
-//    ██    ██   ██ ██   ██ ██      ██  ██
-//    ██    ██████  ███████ ██      █████
-//    ██    ██   ██ ██   ██ ██      ██  ██
-//    ██    ██   ██ ██   ██  ██████ ██   ██
-//
 // >>track
 _SOKOL_PRIVATE void _sg_track_init(_sg_track_t* track, int num_slots) {
     SOKOL_ASSERT(track && (num_slots > 0));
@@ -9165,12 +9159,6 @@ _SOKOL_PRIVATE void _sg_track_remove(_sg_track_t* track, uint32_t id) {
     }
 }
 
-// ██████  ███████ ███████ ███████
-// ██   ██ ██      ██      ██
-// ██████  █████   █████   ███████
-// ██   ██ ██      ██           ██
-// ██   ██ ███████ ██      ███████
-//
 // >>refs
 _SOKOL_PRIVATE _sg_sref_t _sg_sref(const _sg_slot_t* slot) {
     _SG_STRUCT(_sg_sref_t, sref);
@@ -9305,12 +9293,6 @@ _SG_IMPL_RES_PTR_OR_NULL(_sg_shader_ref_ptr_or_null, _sg_shader_ref_t, _sg_shade
 _SG_IMPL_RES_PTR_OR_NULL(_sg_pipeline_ref_ptr_or_null, _sg_pipeline_ref_t, _sg_pipeline_t)
 _SG_IMPL_RES_PTR_OR_NULL(_sg_view_ref_ptr_or_null, _sg_view_ref_t, _sg_view_t)
 
-// ██   ██ ███████ ██      ██████  ███████ ██████  ███████
-// ██   ██ ██      ██      ██   ██ ██      ██   ██ ██
-// ███████ █████   ██      ██████  █████   ██████  ███████
-// ██   ██ ██      ██      ██      ██      ██   ██      ██
-// ██   ██ ███████ ███████ ██      ███████ ██   ██ ███████
-//
 // >>helpers
 
 // helper macros
@@ -10395,12 +10377,6 @@ _SOKOL_PRIVATE sg_pass_action _sg_pass_action_defaults(const sg_pass_action* act
     return res;
 }
 
-// ██████  ██    ██ ███    ███ ███    ███ ██    ██     ██████   █████   ██████ ██   ██ ███████ ███    ██ ██████
-// ██   ██ ██    ██ ████  ████ ████  ████  ██  ██      ██   ██ ██   ██ ██      ██  ██  ██      ████   ██ ██   ██
-// ██   ██ ██    ██ ██ ████ ██ ██ ████ ██   ████       ██████  ███████ ██      █████   █████   ██ ██  ██ ██   ██
-// ██   ██ ██    ██ ██  ██  ██ ██  ██  ██    ██        ██   ██ ██   ██ ██      ██  ██  ██      ██  ██ ██ ██   ██
-// ██████   ██████  ██      ██ ██      ██    ██        ██████  ██   ██  ██████ ██   ██ ███████ ██   ████ ██████
-//
 // >>dummy backend
 #if defined(SOKOL_DUMMY_BACKEND)
 
@@ -10559,6 +10535,14 @@ _SOKOL_PRIVATE void _sg_dummy_apply_uniforms(int ub_slot, const sg_range* data) 
     _SOKOL_UNUSED(data);
 }
 
+_SOKOL_PRIVATE void _sg_dummy_apply_stencil_ref(uint8_t ref) {
+    _SOKOL_UNUSED(ref);
+}
+
+_SOKOL_PRIVATE void _sg_dummy_apply_blend_color(sg_color color) {
+    _SOKOL_UNUSED(color);
+}
+
 _SOKOL_PRIVATE void _sg_dummy_draw(int base_element, int num_elements, int num_instances, int base_vertex, int base_instance) {
     _SOKOL_UNUSED(base_element);
     _SOKOL_UNUSED(num_elements);
@@ -10644,13 +10628,8 @@ _SOKOL_PRIVATE void _sg_dummy_copy_image_to_image(_sg_image_t* src_img, _sg_imag
     _SOKOL_UNUSED(desc);
 }
 
-//  ██████  ██████  ███████ ███    ██  ██████  ██          ██████   █████   ██████ ██   ██ ███████ ███    ██ ██████
-// ██    ██ ██   ██ ██      ████   ██ ██       ██          ██   ██ ██   ██ ██      ██  ██  ██      ████   ██ ██   ██
-// ██    ██ ██████  █████   ██ ██  ██ ██   ███ ██          ██████  ███████ ██      █████   █████   ██ ██  ██ ██   ██
-// ██    ██ ██      ██      ██  ██ ██ ██    ██ ██          ██   ██ ██   ██ ██      ██  ██  ██      ██  ██ ██ ██   ██
-//  ██████  ██      ███████ ██   ████  ██████  ███████     ██████  ██   ██  ██████ ██   ██ ███████ ██   ████ ██████
-//
 // >>opengl backend
+// >>gl backend
 #elif defined(_SOKOL_ANY_GL)
 
 // optional GL loader for win32
@@ -13547,6 +13526,67 @@ _SOKOL_PRIVATE void _sg_gl_apply_scissor_rect(int x, int y, int w, int h, bool o
     glScissor(x, y, w, h);
 }
 
+_SOKOL_PRIVATE void _sg_gl_apply_stencil_state(const sg_stencil_state* state_ss, uint8_t stencil_ref) {
+    sg_stencil_state* cache_ss = &_sg.gl.cache.stencil;
+    if (state_ss->enabled != cache_ss->enabled) {
+        cache_ss->enabled = state_ss->enabled;
+        if (state_ss->enabled) {
+            glEnable(GL_STENCIL_TEST);
+        } else {
+            glDisable(GL_STENCIL_TEST);
+        }
+        _sg_stats_inc(gl.num_render_state);
+    }
+    if (state_ss->write_mask != cache_ss->write_mask) {
+        cache_ss->write_mask = state_ss->write_mask;
+        glStencilMask(state_ss->write_mask);
+        _sg_stats_inc(gl.num_render_state);
+    }
+    for (int i = 0; i < 2; i++) {
+        const sg_stencil_face_state* state_sfs = (i==0)? &state_ss->front : &state_ss->back;
+        sg_stencil_face_state* cache_sfs = (i==0)? &cache_ss->front : &cache_ss->back;
+        GLenum gl_face = (i==0)? GL_FRONT : GL_BACK;
+        if ((state_sfs->compare != cache_sfs->compare) ||
+            (state_ss->read_mask != cache_ss->read_mask) ||
+            (stencil_ref != cache_ss->ref))
+        {
+            cache_sfs->compare = state_sfs->compare;
+            glStencilFuncSeparate(gl_face,
+                _sg_gl_compare_func(state_sfs->compare),
+                stencil_ref,
+                state_ss->read_mask);
+            _sg_stats_inc(gl.num_render_state);
+        }
+        if ((state_sfs->fail_op != cache_sfs->fail_op) ||
+            (state_sfs->depth_fail_op != cache_sfs->depth_fail_op) ||
+            (state_sfs->pass_op != cache_sfs->pass_op))
+        {
+            cache_sfs->fail_op = state_sfs->fail_op;
+            cache_sfs->depth_fail_op = state_sfs->depth_fail_op;
+            cache_sfs->pass_op = state_sfs->pass_op;
+            glStencilOpSeparate(gl_face,
+                _sg_gl_stencil_op(state_sfs->fail_op),
+                _sg_gl_stencil_op(state_sfs->depth_fail_op),
+                _sg_gl_stencil_op(state_sfs->pass_op));
+            _sg_stats_inc(gl.num_render_state);
+        }
+    }
+    cache_ss->read_mask = state_ss->read_mask;
+    cache_ss->ref = stencil_ref;
+}
+
+_SOKOL_PRIVATE void _sg_gl_apply_blend_color_state(sg_color c) {
+    if (!_sg_fequal(c.r, _sg.gl.cache.blend_color.r, 0.0001f) ||
+        !_sg_fequal(c.g, _sg.gl.cache.blend_color.g, 0.0001f) ||
+        !_sg_fequal(c.b, _sg.gl.cache.blend_color.b, 0.0001f) ||
+        !_sg_fequal(c.a, _sg.gl.cache.blend_color.a, 0.0001f))
+    {
+        _sg.gl.cache.blend_color = c;
+        glBlendColor(c.r, c.g, c.b, c.a);
+        _sg_stats_inc(gl.num_render_state);
+    }
+}
+
 _SOKOL_PRIVATE void _sg_gl_apply_render_pipeline_state(_sg_pipeline_t* pip) {
     // update render pipeline state
     _sg.gl.cache.cur_primitive_type = _sg_gl_primitive_type(pip->gl.primitive_type);
@@ -13597,58 +13637,10 @@ _SOKOL_PRIVATE void _sg_gl_apply_render_pipeline_state(_sg_pipeline_t* pip) {
     }
 
     // update stencil state
-    {
-        const sg_stencil_state* state_ss = &pip->gl.stencil;
-        sg_stencil_state* cache_ss = &_sg.gl.cache.stencil;
-        if (state_ss->enabled != cache_ss->enabled) {
-            cache_ss->enabled = state_ss->enabled;
-            if (state_ss->enabled) {
-                glEnable(GL_STENCIL_TEST);
-            } else {
-                glDisable(GL_STENCIL_TEST);
-            }
-            _sg_stats_inc(gl.num_render_state);
-        }
-        if (state_ss->write_mask != cache_ss->write_mask) {
-            cache_ss->write_mask = state_ss->write_mask;
-            glStencilMask(state_ss->write_mask);
-            _sg_stats_inc(gl.num_render_state);
-        }
-        for (int i = 0; i < 2; i++) {
-            const sg_stencil_face_state* state_sfs = (i==0)? &state_ss->front : &state_ss->back;
-            sg_stencil_face_state* cache_sfs = (i==0)? &cache_ss->front : &cache_ss->back;
-            GLenum gl_face = (i==0)? GL_FRONT : GL_BACK;
-            if ((state_sfs->compare != cache_sfs->compare) ||
-                (state_ss->read_mask != cache_ss->read_mask) ||
-                (state_ss->ref != cache_ss->ref))
-            {
-                cache_sfs->compare = state_sfs->compare;
-                glStencilFuncSeparate(gl_face,
-                    _sg_gl_compare_func(state_sfs->compare),
-                    state_ss->ref,
-                    state_ss->read_mask);
-                _sg_stats_inc(gl.num_render_state);
-            }
-            if ((state_sfs->fail_op != cache_sfs->fail_op) ||
-                (state_sfs->depth_fail_op != cache_sfs->depth_fail_op) ||
-                (state_sfs->pass_op != cache_sfs->pass_op))
-            {
-                cache_sfs->fail_op = state_sfs->fail_op;
-                cache_sfs->depth_fail_op = state_sfs->depth_fail_op;
-                cache_sfs->pass_op = state_sfs->pass_op;
-                glStencilOpSeparate(gl_face,
-                    _sg_gl_stencil_op(state_sfs->fail_op),
-                    _sg_gl_stencil_op(state_sfs->depth_fail_op),
-                    _sg_gl_stencil_op(state_sfs->pass_op));
-                _sg_stats_inc(gl.num_render_state);
-            }
-        }
-        cache_ss->read_mask = state_ss->read_mask;
-        cache_ss->ref = state_ss->ref;
-    }
+    _sg_gl_apply_stencil_state(&pip->gl.stencil, pip->gl.stencil.ref);
 
+    // update blend state
     if (pip->cmn.color_count > 0) {
-        // update blend state
         // FIXME: separate blend state per color attachment
         const sg_blend_state* state_bs = &pip->gl.blend;
         sg_blend_state* cache_bs = &_sg.gl.cache.blend;
@@ -13708,17 +13700,7 @@ _SOKOL_PRIVATE void _sg_gl_apply_render_pipeline_state(_sg_pipeline_t* pip) {
                 _sg_stats_inc(gl.num_render_state);
             }
         }
-
-        if (!_sg_fequal(pip->cmn.blend_color.r, _sg.gl.cache.blend_color.r, 0.0001f) ||
-            !_sg_fequal(pip->cmn.blend_color.g, _sg.gl.cache.blend_color.g, 0.0001f) ||
-            !_sg_fequal(pip->cmn.blend_color.b, _sg.gl.cache.blend_color.b, 0.0001f) ||
-            !_sg_fequal(pip->cmn.blend_color.a, _sg.gl.cache.blend_color.a, 0.0001f))
-        {
-            sg_color c = pip->cmn.blend_color;
-            _sg.gl.cache.blend_color = c;
-            glBlendColor(c.r, c.g, c.b, c.a);
-            _sg_stats_inc(gl.num_render_state);
-        }
+        _sg_gl_apply_blend_color_state(pip->cmn.blend_color);
     } // pip->cmn.color_count > 0
 
     if (pip->gl.cull_mode != _sg.gl.cache.cull_mode) {
@@ -13778,6 +13760,27 @@ _SOKOL_PRIVATE void _sg_gl_apply_pipeline(_sg_pipeline_t* pip) {
         if (!pip->cmn.is_compute) {
             _sg_gl_apply_render_pipeline_state(pip);
         }
+    }
+    _SG_GL_CHECK_ERROR();
+}
+
+_SOKOL_PRIVATE void _sg_gl_apply_stencil_ref(uint8_t ref) {
+    SOKOL_ASSERT(!_sg.cur_pass.is_compute);
+    _SG_GL_CHECK_ERROR();
+    _sg.gl.cache.cur_pip = _sg_sref(0);
+    const _sg_pipeline_t* pip = _sg_pipeline_ref_ptr(&_sg.cur_pip);
+    const sg_stencil_state* state_ss = &pip->gl.stencil;
+    _sg_gl_apply_stencil_state(state_ss, ref);
+    _SG_GL_CHECK_ERROR();
+}
+
+_SOKOL_PRIVATE void _sg_gl_apply_blend_color(sg_color c) {
+    SOKOL_ASSERT(!_sg.cur_pass.is_compute);
+    _SG_GL_CHECK_ERROR();
+    _sg.gl.cache.cur_pip = _sg_sref(0);
+    const _sg_pipeline_t* pip = _sg_pipeline_ref_ptr(&_sg.cur_pip);
+    if (pip->cmn.color_count > 0) {
+        _sg_gl_apply_blend_color_state(c);
     }
     _SG_GL_CHECK_ERROR();
 }
@@ -14356,12 +14359,6 @@ _SOKOL_PRIVATE void _sg_gl_copy_image_to_image(_sg_image_t* src_img, _sg_image_t
     _SG_GL_CHECK_ERROR();
 }
 
-// ██████  ██████  ██████   ██  ██     ██████   █████   ██████ ██   ██ ███████ ███    ██ ██████
-// ██   ██      ██ ██   ██ ███ ███     ██   ██ ██   ██ ██      ██  ██  ██      ████   ██ ██   ██
-// ██   ██  █████  ██   ██  ██  ██     ██████  ███████ ██      █████   █████   ██ ██  ██ ██   ██
-// ██   ██      ██ ██   ██  ██  ██     ██   ██ ██   ██ ██      ██  ██  ██      ██  ██ ██ ██   ██
-// ██████  ██████  ██████   ██  ██     ██████  ██   ██  ██████ ██   ██ ███████ ██   ████ ██████
-//
 // >>d3d11 backend
 #elif defined(SOKOL_D3D11)
 
@@ -16480,6 +16477,24 @@ _SOKOL_PRIVATE void _sg_d3d11_apply_pipeline(_sg_pipeline_t* pip) {
     }
 }
 
+_SOKOL_PRIVATE void _sg_d3d11_apply_stencil_ref(uint8_t ref) {
+    SOKOL_ASSERT(!_sg.cur_pass.is_compute);
+    SOKOL_ASSERT(_sg.d3d11.ctx);
+    const _sg_pipeline_t* pip = _sg_pipeline_ref_ptr(&_sg.cur_pip);
+    SOKOL_ASSERT(pip->d3d11.dss);
+    _sg_d3d11_OMSetDepthStencilState(_sg.d3d11.ctx, pip->d3d11.dss, ref);
+    _sg_stats_inc(d3d11.pipeline.num_om_set_depth_stencil_state);
+}
+
+_SOKOL_PRIVATE void _sg_d3d11_apply_blend_color(sg_color c) {
+    SOKOL_ASSERT(!_sg.cur_pass.is_compute);
+    SOKOL_ASSERT(_sg.d3d11.ctx);
+    const _sg_pipeline_t* pip = _sg_pipeline_ref_ptr(&_sg.cur_pip);
+    SOKOL_ASSERT(pip->d3d11.bs);
+    _sg_d3d11_OMSetBlendState(_sg.d3d11.ctx, pip->d3d11.bs, (float*)&c, 0xFFFFFFFF);
+    _sg_stats_inc(d3d11.pipeline.num_om_set_blend_state);
+}
+
 _SOKOL_PRIVATE void* _sg_d3d11_map_buffer(_sg_buffer_t* buf, D3D11_MAP d3d11_map_type) {
     SOKOL_ASSERT(buf);
     SOKOL_ASSERT(_sg.d3d11.ctx);
@@ -17016,12 +17031,6 @@ _SOKOL_PRIVATE void _sg_d3d11_copy_image_to_image(_sg_image_t* src_img, _sg_imag
     }
 }
 
-// ███    ███ ███████ ████████  █████  ██          ██████   █████   ██████ ██   ██ ███████ ███    ██ ██████
-// ████  ████ ██         ██    ██   ██ ██          ██   ██ ██   ██ ██      ██  ██  ██      ████   ██ ██   ██
-// ██ ████ ██ █████      ██    ███████ ██          ██████  ███████ ██      █████   █████   ██ ██  ██ ██   ██
-// ██  ██  ██ ██         ██    ██   ██ ██          ██   ██ ██   ██ ██      ██  ██  ██      ██  ██ ██ ██   ██
-// ██      ██ ███████    ██    ██   ██ ███████     ██████  ██   ██  ██████ ██   ██ ███████ ██   ████ ██████
-//
 // >>metal backend
 #elif defined(SOKOL_METAL)
 #pragma clang diagnostic push
@@ -18923,6 +18932,22 @@ _SOKOL_PRIVATE void _sg_mtl_apply_pipeline(_sg_pipeline_t* pip) {
     }
 }
 
+_SOKOL_PRIVATE void _sg_mtl_apply_stencil_ref(uint8_t ref) {
+    SOKOL_ASSERT(!_sg.cur_pass.is_compute);
+    SOKOL_ASSERT(nil != _sg.mtl.render_cmd_encoder);
+    _sg.mtl.cache.cur_pip = _sg_sref(0);
+    [_sg.mtl.render_cmd_encoder setStencilReferenceValue:ref];
+    _sg_stats_inc(metal.pipeline.num_set_stencil_reference_value);
+}
+
+_SOKOL_PRIVATE void _sg_mtl_apply_blend_color(sg_color c) {
+    SOKOL_ASSERT(!_sg.cur_pass.is_compute);
+    SOKOL_ASSERT(nil != _sg.mtl.render_cmd_encoder);
+    _sg.mtl.cache.cur_pip = _sg_sref(0);
+    [_sg.mtl.render_cmd_encoder setBlendColorRed:c.r green:c.g blue:c.b alpha:c.a];
+    _sg_stats_inc(metal.pipeline.num_set_blend_color);
+}
+
 _SOKOL_PRIVATE int _sg_mtl_cache_buf_cmp(const _sg_mtl_cache_buf_t* item, const _sg_slot_t* slot, int active_slot, int offset) {
     int res = _SG_MTL_CACHE_CMP_EQUAL;
     if (!_sg_sref_slot_eql(&item->sref, slot)) {
@@ -19539,12 +19564,6 @@ _SOKOL_PRIVATE void _sg_mtl_pop_debug_group(void) {
 
 #pragma clang diagnostic pop // Intel Mac deprecations
 
-// ██     ██ ███████ ██████   ██████  ██████  ██    ██     ██████   █████   ██████ ██   ██ ███████ ███    ██ ██████
-// ██     ██ ██      ██   ██ ██       ██   ██ ██    ██     ██   ██ ██   ██ ██      ██  ██  ██      ████   ██ ██   ██
-// ██  █  ██ █████   ██████  ██   ███ ██████  ██    ██     ██████  ███████ ██      █████   █████   ██ ██  ██ ██   ██
-// ██ ███ ██ ██      ██   ██ ██    ██ ██      ██    ██     ██   ██ ██   ██ ██      ██  ██  ██      ██  ██ ██ ██   ██
-//  ███ ███  ███████ ██████   ██████  ██       ██████      ██████  ██   ██  ██████ ██   ██ ███████ ██   ████ ██████
-//
 // >>webgpu
 // >>wgpu
 #elif defined(SOKOL_WGPU)
@@ -21662,6 +21681,23 @@ _SOKOL_PRIVATE void _sg_wgpu_apply_pipeline(_sg_pipeline_t* pip) {
     }
 }
 
+_SOKOL_PRIVATE void _sg_wgpu_apply_stencil_ref(uint8_t ref) {
+    SOKOL_ASSERT(!_sg.cur_pass.is_compute);
+    SOKOL_ASSERT(_sg.wgpu.rpass_enc);
+    wgpuRenderPassEncoderSetStencilReference(_sg.wgpu.rpass_enc, ref);
+}
+
+_SOKOL_PRIVATE void _sg_wgpu_apply_blend_color(sg_color c) {
+    SOKOL_ASSERT(!_sg.cur_pass.is_compute);
+    SOKOL_ASSERT(_sg.wgpu.rpass_enc);
+    _SG_STRUCT(WGPUColor, wgpu_color);
+    wgpu_color.r = (double)c.r;
+    wgpu_color.g = (double)c.g;
+    wgpu_color.b = (double)c.b;
+    wgpu_color.a = (double)c.a;
+    wgpuRenderPassEncoderSetBlendConstant(_sg.wgpu.rpass_enc, &wgpu_color);
+}
+
 _SOKOL_PRIVATE bool _sg_wgpu_apply_bindings(_sg_bindings_ptrs_t* bnd) {
     SOKOL_ASSERT(bnd);
     bool retval = true;
@@ -21905,12 +21941,6 @@ _SOKOL_PRIVATE void _sg_wgpu_copy_image_to_image(_sg_image_t* src_img, _sg_image
     wgpuCommandEncoderCopyTextureToTexture(_sg.wgpu.cmd_enc, &wgpu_src_info, &wgpu_dst_info, &wgpu_copy_size);
 }
 
-// ██    ██ ██    ██ ██      ██   ██  █████  ███    ██     ██████   █████   ██████ ██   ██ ███████ ███    ██ ██████
-// ██    ██ ██    ██ ██      ██  ██  ██   ██ ████   ██     ██   ██ ██   ██ ██      ██  ██  ██      ████   ██ ██   ██
-// ██    ██ ██    ██ ██      █████   ███████ ██ ██  ██     ██████  ███████ ██      █████   █████   ██ ██  ██ ██   ██
-//  ██  ██  ██    ██ ██      ██  ██  ██   ██ ██  ██ ██     ██   ██ ██   ██ ██      ██  ██  ██      ██  ██ ██ ██   ██
-//   ████    ██████  ███████ ██   ██ ██   ██ ██   ████     ██████  ██   ██  ██████ ██   ██ ███████ ██   ████ ██████
-//
 // >>vulkan
 // >>vk
 #elif defined(SOKOL_VULKAN)
@@ -24741,14 +24771,12 @@ _SOKOL_PRIVATE sg_resource_state _sg_vk_create_pipeline(_sg_pipeline_t* pip, con
         ds_state.front.compareOp = _sg_vk_compare_op(desc->stencil.front.compare);
         ds_state.front.compareMask = desc->stencil.read_mask;
         ds_state.front.writeMask = desc->stencil.write_mask;
-        ds_state.front.reference = desc->stencil.ref;
         ds_state.back.failOp = _sg_vk_stencil_op(desc->stencil.back.fail_op);
         ds_state.back.passOp = _sg_vk_stencil_op(desc->stencil.back.pass_op);
         ds_state.back.depthFailOp = _sg_vk_stencil_op(desc->stencil.back.depth_fail_op);
         ds_state.back.compareOp = _sg_vk_compare_op(desc->stencil.back.compare);
         ds_state.back.compareMask = desc->stencil.read_mask;
         ds_state.back.writeMask = desc->stencil.write_mask;
-        ds_state.back.reference = desc->stencil.ref;
 
         _SG_STRUCT(VkPipelineColorBlendAttachmentState, att_states[SG_MAX_COLOR_ATTACHMENTS]);
         SOKOL_ASSERT(desc->color_count <= SG_MAX_COLOR_ATTACHMENTS);
@@ -24768,10 +24796,6 @@ _SOKOL_PRIVATE sg_resource_state _sg_vk_create_pipeline(_sg_pipeline_t* pip, con
         cb_state.logicOpEnable = false;
         cb_state.attachmentCount = (uint32_t)desc->color_count;
         cb_state.pAttachments = att_states;
-        cb_state.blendConstants[0] = desc->blend_color.r;
-        cb_state.blendConstants[1] = desc->blend_color.g;
-        cb_state.blendConstants[2] = desc->blend_color.b;
-        cb_state.blendConstants[3] = desc->blend_color.a;
 
         _SG_STRUCT(VkFormat, color_formats[SG_MAX_COLOR_ATTACHMENTS]);
         SOKOL_ASSERT(desc->color_count <= SG_MAX_COLOR_ATTACHMENTS);
@@ -24788,13 +24812,15 @@ _SOKOL_PRIVATE sg_resource_state _sg_vk_create_pipeline(_sg_pipeline_t* pip, con
         } else {
             rnd_state.stencilAttachmentFormat = VK_FORMAT_UNDEFINED;
         }
-        VkDynamicState dyn_states[2] = {
+        VkDynamicState dyn_states[4] = {
             VK_DYNAMIC_STATE_VIEWPORT,
             VK_DYNAMIC_STATE_SCISSOR,
+            VK_DYNAMIC_STATE_BLEND_CONSTANTS,
+            VK_DYNAMIC_STATE_STENCIL_REFERENCE,
         };
         _SG_STRUCT(VkPipelineDynamicStateCreateInfo, dyn_state);
         dyn_state.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-        dyn_state.dynamicStateCount = 2;
+        dyn_state.dynamicStateCount = 4;
         dyn_state.pDynamicStates = dyn_states;
 
         _SG_STRUCT(VkGraphicsPipelineCreateInfo, pip_create_info);
@@ -25144,6 +25170,22 @@ _SOKOL_PRIVATE void _sg_vk_apply_pipeline(_sg_pipeline_t* pip) {
         ? VK_PIPELINE_BIND_POINT_COMPUTE
         : VK_PIPELINE_BIND_POINT_GRAPHICS;
     vkCmdBindPipeline(_sg.vk.frame.cmd_buf, bindpoint, pip->vk.pip);
+    if (!pip->cmn.is_compute) {
+        vkCmdSetStencilReference(_sg.vk.frame.cmd_buf, VK_STENCIL_FACE_FRONT_AND_BACK, pip->cmn.stencil.ref);
+        vkCmdSetBlendConstants(_sg.vk.frame.cmd_buf, (const float*)&pip->cmn.blend_color);
+    }
+}
+
+_SOKOL_PRIVATE void _sg_vk_apply_stencil_ref(uint8_t ref) {
+    SOKOL_ASSERT(!_sg.cur_pass.is_compute);
+    SOKOL_ASSERT(_sg.vk.frame.cmd_buf);
+    vkCmdSetStencilReference(_sg.vk.frame.cmd_buf, VK_STENCIL_FACE_FRONT_AND_BACK, ref);
+}
+
+_SOKOL_PRIVATE void _sg_vk_apply_blend_color(sg_color c) {
+    SOKOL_ASSERT(!_sg.cur_pass.is_compute);
+    SOKOL_ASSERT(_sg.vk.frame.cmd_buf);
+    vkCmdSetBlendConstants(_sg.vk.frame.cmd_buf, (const float*)&c);
 }
 
 _SOKOL_PRIVATE bool _sg_vk_apply_bindings(_sg_bindings_ptrs_t* bnd) {
@@ -25492,12 +25534,6 @@ _SOKOL_PRIVATE void _sg_vk_copy_image_to_image(_sg_image_t* src_img, _sg_image_t
 
 #endif
 
-//  ██████  ███████ ███    ██ ███████ ██████  ██  ██████     ██████   █████   ██████ ██   ██ ███████ ███    ██ ██████
-// ██       ██      ████   ██ ██      ██   ██ ██ ██          ██   ██ ██   ██ ██      ██  ██  ██      ████   ██ ██   ██
-// ██   ███ █████   ██ ██  ██ █████   ██████  ██ ██          ██████  ███████ ██      █████   █████   ██ ██  ██ ██   ██
-// ██    ██ ██      ██  ██ ██ ██      ██   ██ ██ ██          ██   ██ ██   ██ ██      ██  ██  ██      ██  ██ ██ ██   ██
-//  ██████  ███████ ██   ████ ███████ ██   ██ ██  ██████     ██████  ██   ██  ██████ ██   ██ ███████ ██   ████ ██████
-//
 // >>generic backend
 static inline void _sg_setup_backend(const sg_desc* desc) {
     #if defined(_SOKOL_ANY_GL)
@@ -25895,6 +25931,42 @@ static inline void _sg_apply_uniforms(int ub_slot, const sg_range* data) {
     #endif
 }
 
+static inline void _sg_apply_stencil_ref(uint8_t ref) {
+    #if defined(_SOKOL_ANY_GL)
+    _sg_gl_apply_stencil_ref(ref);
+    #elif defined(SOKOL_METAL)
+    _sg_mtl_apply_stencil_ref(ref);
+    #elif defined(SOKOL_D3D11)
+    _sg_d3d11_apply_stencil_ref(ref);
+    #elif defined(SOKOL_WGPU)
+    _sg_wgpu_apply_stencil_ref(ref);
+    #elif defined(SOKOL_VULKAN)
+    _sg_vk_apply_stencil_ref(ref);
+    #elif defined(SOKOL_DUMMY_BACKEND)
+    _sg_dummy_apply_stencil_ref(ref);
+    #else
+    #error("INVALID BACKEND");
+    #endif
+}
+
+static inline void _sg_apply_blend_color(sg_color color) {
+    #if defined(_SOKOL_ANY_GL)
+    _sg_gl_apply_blend_color(color);
+    #elif defined(SOKOL_METAL)
+    _sg_mtl_apply_blend_color(color);
+    #elif defined(SOKOL_D3D11)
+    _sg_d3d11_apply_blend_color(color);
+    #elif defined(SOKOL_WGPU)
+    _sg_wgpu_apply_blend_color(color);
+    #elif defined(SOKOL_VULKAN)
+    _sg_vk_apply_blend_color(color);
+    #elif defined(SOKOL_DUMMY_BACKEND)
+    _sg_dummy_apply_blend_color(color);
+    #else
+    #error("INVALID BACKEND");
+    #endif
+}
+
 static inline void _sg_draw(int base_element, int num_elements, int num_instances, int base_vertex, int base_instance) {
     #if defined(_SOKOL_ANY_GL)
     _sg_gl_draw(base_element, num_elements, num_instances, base_vertex, base_instance);
@@ -26160,12 +26232,6 @@ static inline void _sg_pop_debug_group(void) {
     #endif
 }
 
-// ██    ██  █████  ██      ██ ██████   █████  ████████ ██  ██████  ███    ██
-// ██    ██ ██   ██ ██      ██ ██   ██ ██   ██    ██    ██ ██    ██ ████   ██
-// ██    ██ ███████ ██      ██ ██   ██ ███████    ██    ██ ██    ██ ██ ██  ██
-//  ██  ██  ██   ██ ██      ██ ██   ██ ██   ██    ██    ██ ██    ██ ██  ██ ██
-//   ████   ██   ██ ███████ ██ ██████  ██   ██    ██    ██  ██████  ██   ████
-//
 // >>validation
 #if defined(SOKOL_DEBUG)
 _SOKOL_PRIVATE void _sg_validate_begin(void) {
@@ -27657,6 +27723,44 @@ _SOKOL_PRIVATE bool _sg_validate_apply_uniforms(int ub_slot, const sg_range* dat
     #endif
 }
 
+_SOKOL_PRIVATE bool _sg_validate_apply_stencil_ref(uint8_t ref) {
+    _SOKOL_UNUSED(ref);
+    #if !defined(SOKOL_DEBUG)
+        return true;
+    #else
+        if (_sg.desc.disable_validation) {
+            return true;
+        }
+        const _sg_pipeline_ref_t* pip_ref = &_sg.cur_pip;
+        const bool pip_null = _sg_pipeline_ref_null(pip_ref);
+        const bool pip_alive = _sg_pipeline_ref_alive(pip_ref);
+        _sg_validate_begin();
+        _SG_VALIDATE(_sg.cur_pass.in_pass && !_sg.cur_pass.is_compute, VALIDATE_ASREF_RENDERPASS_EXPECTED);
+        _SG_VALIDATE(!pip_null, VALIDATE_ASREF_NO_PIPELINE);
+        _SG_VALIDATE(pip_alive, VALIDATE_ASREF_PIPELINE_ALIVE);
+        return _sg_validate_end();
+    #endif
+}
+
+_SOKOL_PRIVATE bool _sg_validate_apply_blend_color(sg_color color) {
+    _SOKOL_UNUSED(color);
+    #if !defined(SOKOL_DEBUG)
+        return true;
+    #else
+        if (_sg.desc.disable_validation) {
+            return true;
+        }
+        const _sg_pipeline_ref_t* pip_ref = &_sg.cur_pip;
+        const bool pip_null = _sg_pipeline_ref_null(pip_ref);
+        const bool pip_alive = _sg_pipeline_ref_alive(pip_ref);
+        _sg_validate_begin();
+        _SG_VALIDATE(_sg.cur_pass.in_pass && !_sg.cur_pass.is_compute, VALIDATE_ABC_RENDERPASS_EXPECTED);
+        _SG_VALIDATE(!pip_null, VALIDATE_ABC_NO_PIPELINE);
+        _SG_VALIDATE(pip_alive, VALIDATE_ABC_PIPELINE_ALIVE);
+        return _sg_validate_end();
+    #endif
+}
+
 _SOKOL_PRIVATE bool _sg_validate_draw(int base_element, int num_elements, int num_instances) {
     #if !defined(SOKOL_DEBUG)
         _SOKOL_UNUSED(base_element);
@@ -28280,12 +28384,6 @@ _SOKOL_PRIVATE bool _sg_validate_pass_attachment_limits(const sg_pass* pass) {
     return retval;
 }
 
-// ██████  ███████ ███████  ██████  ██    ██ ██████   ██████ ███████ ███████
-// ██   ██ ██      ██      ██    ██ ██    ██ ██   ██ ██      ██      ██
-// ██████  █████   ███████ ██    ██ ██    ██ ██████  ██      █████   ███████
-// ██   ██ ██           ██ ██    ██ ██    ██ ██   ██ ██      ██           ██
-// ██   ██ ███████ ███████  ██████   ██████  ██   ██  ██████ ███████ ███████
-//
 // >>resources
 _SOKOL_PRIVATE sg_buffer_usage _sg_buffer_usage_defaults(const sg_buffer_usage* usg) {
     sg_buffer_usage def = *usg;
@@ -29014,12 +29112,6 @@ _SOKOL_PRIVATE void _sg_override_portable_limits(void) {
     }
 }
 
-// ██████  ██    ██ ██████  ██      ██  ██████
-// ██   ██ ██    ██ ██   ██ ██      ██ ██
-// ██████  ██    ██ ██████  ██      ██ ██
-// ██      ██    ██ ██   ██ ██      ██ ██
-// ██       ██████  ██████  ███████ ██  ██████
-//
 // >>public
 SOKOL_API_IMPL void sg_setup(const sg_desc* desc) {
     SOKOL_ASSERT(!_sg.valid);
@@ -29963,6 +30055,44 @@ SOKOL_API_IMPL void sg_apply_uniforms(int ub_slot, const sg_range* data) {
         return;
     }
     _sg_apply_uniforms(ub_slot, data);
+}
+
+SOKOL_API_IMPL void sg_apply_stencil_ref(uint8_t sref) {
+    SOKOL_ASSERT(_sg.valid);
+    _sg_stats_inc(num_apply_stencil_ref);
+    _SG_TRACE_ARGS(apply_stencil_ref, sref);
+    if (!_sg.cur_pass.valid) {
+        return;
+    }
+    if (!_sg_validate_apply_stencil_ref(sref)) {
+        return;
+    }
+    if (!_sg_pipeline_ref_alive(&_sg.cur_pip)) {
+        _sg_skipdraw_set_pip();
+    }
+    if (_sg_skipdraw_pip()) {
+        return;
+    }
+    _sg_apply_stencil_ref(sref);
+}
+
+SOKOL_API_IMPL void sg_apply_blend_color(sg_color color) {
+    SOKOL_ASSERT(_sg.valid);
+    _sg_stats_inc(num_apply_blend_color);
+    _SG_TRACE_ARGS(apply_blend_color, color);
+    if (!_sg.cur_pass.valid) {
+        return;
+    }
+    if (!_sg_validate_apply_blend_color(color)) {
+        return;
+    }
+    if (!_sg_pipeline_ref_alive(&_sg.cur_pip)) {
+        _sg_skipdraw_set_pip();
+    }
+    if (_sg_skipdraw_pip()) {
+        return;
+    }
+    _sg_apply_blend_color(color);
 }
 
 _SOKOL_PRIVATE bool _sg_check_skip_draw(int num_elements, int num_instances) {

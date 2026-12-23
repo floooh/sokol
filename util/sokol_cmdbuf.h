@@ -125,6 +125,8 @@
         scb_apply_pipeline(cb, pip);
         scb_apply_bindings(cb, &(sg_bindings){ ... });
         scb_apply_uniforms(cb, ub_slot, &(sg_range){ ... });
+        scb_apply_stencil_ref(cb, ref);
+        scb_apply_blend_color(cb, color);
         scb_draw(cb, base_element, num_elements, num_instances);
         scb_draw_ex(cb, base_element, num_elements, num_instances, base_vertex, base_instance);
         scb_draw_indirect(cb, buf, offset);
@@ -428,6 +430,10 @@ SOKOL_CMDBUF_API_DECL void scb_apply_pipeline(scb_cmdbuf cb, sg_pipeline pip);
 SOKOL_CMDBUF_API_DECL void scb_apply_bindings(scb_cmdbuf cb, const sg_bindings* bindings);
 // record apply uniforms command
 SOKOL_CMDBUF_API_DECL void scb_apply_uniforms(scb_cmdbuf cb, int ub_slot, const sg_range* data);
+// record apply stencil-ref command
+SOKOL_CMDBUF_API_DECL void scb_apply_stencil_ref(scb_cmdbuf cb, uint8_t sref);
+// record apply blend-color command
+SOKOL_CMDBUF_API_DECL void scb_apply_blend_color(scb_cmdbuf cb, sg_color color);
 // record draw command
 SOKOL_CMDBUF_API_DECL void scb_draw(scb_cmdbuf cb, int base_element, int num_elements, int num_instances);
 // record draw-ex command
@@ -501,6 +507,8 @@ typedef enum {
     _SCB_CMD_APPLY_PIPELINE,
     _SCB_CMD_APPLY_BINDINGS,
     _SCB_CMD_APPLY_UNIFORMS,
+    _SCB_CMD_APPLY_STENCIL_REF,
+    _SCB_CMD_APPLY_BLEND_COLOR,
     _SCB_CMD_DRAW,
     _SCB_CMD_DRAW_EX,
     _SCB_CMD_DRAW_INDIRECT,
@@ -783,7 +791,7 @@ static void _scb_init_cmdbuf(_scb_cmdbuf_t* cb, const scb_cmdbuf_desc* desc) {
     SOKOL_ASSERT(cb && (cb->slot.state == SCB_RESOURCESTATE_ALLOC));
     SOKOL_ASSERT(desc);
     SOKOL_ASSERT(desc->size > 0);
-    cb->buf = _scb_malloc(desc->size);
+    cb->buf = (uint8_t*)_scb_malloc(desc->size);
     if (0 == cb->buf) {
         // NOTE: allocation failure already logged _scb_malloc
         cb->slot.state = SCB_RESOURCESTATE_FAILED;
@@ -907,6 +915,19 @@ static const uint8_t* _scb_dec_u64(const uint8_t* ptr, uint64_t* out_val) {
     return ptr + sizeof(uint64_t);
 }
 
+static void _scb_enc_f32(_scb_cmdbuf_t* cb, float val) {
+    uint32_t u32_val;
+    memcpy(&u32_val, &val, sizeof(u32_val));
+    _scb_enc_u32(cb, u32_val);
+}
+
+static const uint8_t* _scb_dec_f32(const uint8_t* ptr, float* out_val) {
+    uint32_t u32_val;
+    ptr = _scb_dec_u32(ptr, &u32_val);
+    memcpy(out_val, &u32_val, sizeof(u32_val));
+    return ptr;
+}
+
 static void _scb_enc_blob(_scb_cmdbuf_t* cb, const void* ptr, size_t size) {
     SOKOL_ASSERT((cb->cur + size) <= cb->end);
     memcpy(cb->cur, ptr, size);
@@ -1017,6 +1038,41 @@ static const uint8_t* _scb_dec_apply_pipeline(const uint8_t* ptr) {
     sg_pipeline pip;
     ptr = _scb_dec_u32(ptr, &pip.id);
     sg_apply_pipeline(pip);
+    return ptr;
+}
+
+static void _scb_enc_apply_stencil_ref(_scb_cmdbuf_t* cb, uint8_t ref) {
+    const size_t payload_size = sizeof(uint8_t);
+    if (_scb_enc_cmd(cb, _SCB_CMD_APPLY_STENCIL_REF, payload_size)) {
+        _scb_enc_u8(cb, ref);
+        _scb_enc_end(cb);
+    }
+}
+
+static const uint8_t* _scb_dec_apply_stencil_ref(const uint8_t* ptr) {
+    uint8_t ref = *ptr++;
+    sg_apply_stencil_ref(ref);
+    return ptr;
+}
+
+static void _scb_enc_apply_blend_color(_scb_cmdbuf_t* cb, sg_color color) {
+    const size_t payload_size = 4 * sizeof(float);
+    if (_scb_enc_cmd(cb, _SCB_CMD_APPLY_BLEND_COLOR, payload_size)) {
+        _scb_enc_f32(cb, color.r);
+        _scb_enc_f32(cb, color.g);
+        _scb_enc_f32(cb, color.b);
+        _scb_enc_f32(cb, color.a);
+        _scb_enc_end(cb);
+    }
+}
+
+static const uint8_t* _scb_dec_apply_blend_color(const uint8_t* ptr) {
+    sg_color color;
+    ptr = _scb_dec_f32(ptr, &color.r);
+    ptr = _scb_dec_f32(ptr, &color.g);
+    ptr = _scb_dec_f32(ptr, &color.b);
+    ptr = _scb_dec_f32(ptr, &color.a);
+    sg_apply_blend_color(color);
     return ptr;
 }
 
@@ -1370,6 +1426,26 @@ SOKOL_API_IMPL void scb_apply_pipeline(scb_cmdbuf cb_id, sg_pipeline pip) {
     _scb_enc_apply_pipeline(cb, pip.id);
 }
 
+SOKOL_API_IMPL void scb_apply_stencil_ref(scb_cmdbuf cb_id, uint8_t sref) {
+    SOKOL_ASSERT(_SCB_INIT_TAG == _scb.init_tag);
+    _scb_cmdbuf_t* cb = _scb_lookup_cmdbuf(cb_id.id);
+    if (!_scb_cmdbuf_valid(cb)) {
+        _SCB_ERROR(CMDBUF_NOT_VALID);
+        return;
+    }
+    _scb_enc_apply_stencil_ref(cb, sref);
+}
+
+SOKOL_API_IMPL void scb_apply_blend_color(scb_cmdbuf cb_id, sg_color color) {
+    SOKOL_ASSERT(_SCB_INIT_TAG == _scb.init_tag);
+    _scb_cmdbuf_t* cb = _scb_lookup_cmdbuf(cb_id.id);
+    if (!_scb_cmdbuf_valid(cb)) {
+        _SCB_ERROR(CMDBUF_NOT_VALID);
+        return;
+    }
+    _scb_enc_apply_blend_color(cb, color);
+}
+
 SOKOL_API_IMPL void scb_apply_bindings(scb_cmdbuf cb_id, const sg_bindings* bindings) {
     SOKOL_ASSERT(_SCB_INIT_TAG == _scb.init_tag);
     SOKOL_ASSERT(bindings);
@@ -1480,6 +1556,12 @@ SOKOL_API_IMPL void scb_submit(scb_cmdbuf cb_id) {
                 break;
             case _SCB_CMD_APPLY_UNIFORMS:
                 ptr = _scb_dec_apply_uniforms(ptr);
+                break;
+            case _SCB_CMD_APPLY_STENCIL_REF:
+                ptr = _scb_dec_apply_stencil_ref(ptr);
+                break;
+            case _SCB_CMD_APPLY_BLEND_COLOR:
+                ptr = _scb_dec_apply_blend_color(ptr);
                 break;
             case _SCB_CMD_DRAW:
                 ptr = _scb_dec_draw(ptr);

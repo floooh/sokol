@@ -18,6 +18,7 @@
 //    - Pass begin/end (swapchain, offscreen, MSAA) _sg_d3d11_begin_pass / _sg_d3d11_end_pass
 //    - Draw / dispatch                             _sg_d3d11_draw / _sg_d3d11_dispatch
 //    - Draw / dispatch indirect                    _sg_d3d11_draw_indirect / _sg_d3d11_dispatch_indirect
+//    - Dynamic stencil ref and blend color         _sg_d3d11_apply_stencil_ref / _sg_d3d11_apply_blend_color
 //    - Fragment UAVs (register checks, binding)    _sg_validate_pipeline_desc / _sg_d3d11_apply_bindings
 //    - Resource updates (Map / UpdateSubresource)  _sg_d3d11_update_* / _sg_d3d11_write_*
 //    - Injected native handles                     sg_*_desc.d3d11_buffer / .d3d11_texture
@@ -3676,6 +3677,211 @@ UTEST(sokol_gfx_d3d11, draw_dispatch_indirect_frame_stats) {
     T(d3d11->draw.num_draw_indexed_instanced == 0);
     sg_disable_stats();
     rtv->lpVtbl->Release(rtv);
+    teardown();
+}
+
+//------------------------------------------------------------------------------
+//  dynamic render state: sg_apply_stencil_ref() / sg_apply_blend_color()
+//------------------------------------------------------------------------------
+static sg_pipeline make_dyn_state_pipeline(sg_shader shd, uint8_t stencil_ref, sg_color blend_color) {
+    return sg_make_pipeline(&(sg_pipeline_desc){
+        .shader = shd,
+        .layout.attrs = { [0].format = SG_VERTEXFORMAT_FLOAT3, [1].format = SG_VERTEXFORMAT_UBYTE4N },
+        .colors[0].pixel_format = SG_PIXELFORMAT_BGRA8,
+        .depth.pixel_format = SG_PIXELFORMAT_DEPTH_STENCIL,
+        .stencil = { .enabled = true, .ref = stencil_ref },
+        .blend_color = blend_color,
+    });
+}
+
+static void begin_depth_stencil_swapchain_pass(ID3D11RenderTargetView* rtv, ID3D11DepthStencilView* dsv) {
+    sg_begin_pass(&(sg_pass){
+        .swapchain = { .width = 64, .height = 64, .sample_count = 1,
+                       .color_format = SG_PIXELFORMAT_BGRA8, .depth_format = SG_PIXELFORMAT_DEPTH_STENCIL,
+                       .d3d11 = { .render_view = rtv, .depth_stencil_view = dsv } },
+    });
+}
+
+// check the args of the most recent OMSetDepthStencilState call
+static bool depth_stencil_state_is(const void* dss, UINT ref) {
+    const d3d11_mock_call_t* c = LAST(OM_SET_DEPTH_STENCIL_STATE);
+    return c && dss && (c->dst == dss) && (c->args[0] == ref);
+}
+
+// check the args of the most recent OMSetBlendState call
+static bool blend_state_is(const void* bs, sg_color color) {
+    const d3d11_mock_call_t* c = LAST(OM_SET_BLEND_STATE);
+    const float bf[4] = { color.r, color.g, color.b, color.a };
+    return c && bs && (c->dst == bs) && (c->args[0] == 0xFFFFFFFF)
+        && (c->data_size == sizeof(bf)) && (0 == memcmp(c->data, bf, sizeof(bf)));
+}
+
+UTEST(sokol_gfx_d3d11, apply_stencil_ref) {
+    setup();
+    ID3D11RenderTargetView* rtv = d3d11_mock_create_rtv(mock_dev);
+    ID3D11DepthStencilView* dsv = d3d11_mock_create_dsv(mock_dev);
+    sg_shader shd = make_test_shader();
+    sg_pipeline pip0 = make_dyn_state_pipeline(shd, 3, (sg_color){0});
+    sg_pipeline pip1 = make_dyn_state_pipeline(shd, 4, (sg_color){0});
+    const void* dss0 = sg_d3d11_query_pipeline_info(pip0).dss;
+    const void* dss1 = sg_d3d11_query_pipeline_info(pip1).dss;
+    T(dss0 != dss1);
+    sg_buffer vbuf = make_vertex_buffer();
+    begin_depth_stencil_swapchain_pass(rtv, dsv);
+    sg_apply_pipeline(pip0);
+    T(depth_stencil_state_is(dss0, 3));
+    sg_apply_bindings(&(sg_bindings){ .vertex_buffers[0] = vbuf });
+    d3d11_mock_clear_calls();
+    // only the depth-stencil state is set, with the state object of the pipeline
+    sg_apply_stencil_ref(0x42);
+    T(d3d11_mock_num_calls() == 1);
+    T(depth_stencil_state_is(dss0, 0x42));
+    sg_apply_stencil_ref(0xFF);
+    T(depth_stencil_state_is(dss0, 0xFF));
+    // the draw doesn't set the state again
+    sg_draw(0, 3, 1);
+    T(COUNT(DRAW) == 1);
+    T(COUNT(OM_SET_DEPTH_STENCIL_STATE) == 2);
+    // the same pipeline again restores the ref of the pipeline
+    sg_apply_pipeline(pip0);
+    T(depth_stencil_state_is(dss0, 3));
+    // the state object of the current pipeline is used
+    sg_apply_pipeline(pip1);
+    T(depth_stencil_state_is(dss1, 4));
+    sg_apply_stencil_ref(0);
+    T(depth_stencil_state_is(dss1, 0));
+    sg_end_pass();
+    sg_commit();
+    T(num_log_items == 0);
+    rtv->lpVtbl->Release(rtv);
+    dsv->lpVtbl->Release(dsv);
+    teardown();
+}
+
+UTEST(sokol_gfx_d3d11, apply_blend_color) {
+    setup();
+    const sg_color c0 = { 0.1f, 0.2f, 0.3f, 0.4f };
+    const sg_color c1 = { 0.5f, 0.6f, 0.7f, 0.8f };
+    const sg_color c2 = { 0.9f, 1.0f, 0.0f, 0.25f };
+    ID3D11RenderTargetView* rtv = d3d11_mock_create_rtv(mock_dev);
+    ID3D11DepthStencilView* dsv = d3d11_mock_create_dsv(mock_dev);
+    sg_shader shd = make_test_shader();
+    sg_pipeline pip0 = make_dyn_state_pipeline(shd, 0, c0);
+    sg_pipeline pip1 = make_dyn_state_pipeline(shd, 0, c1);
+    const void* bs0 = sg_d3d11_query_pipeline_info(pip0).bs;
+    const void* bs1 = sg_d3d11_query_pipeline_info(pip1).bs;
+    T(bs0 != bs1);
+    sg_buffer vbuf = make_vertex_buffer();
+    begin_depth_stencil_swapchain_pass(rtv, dsv);
+    sg_apply_pipeline(pip0);
+    T(blend_state_is(bs0, c0));
+    sg_apply_bindings(&(sg_bindings){ .vertex_buffers[0] = vbuf });
+    d3d11_mock_clear_calls();
+    // only the blend state is set, with the state object of the pipeline
+    sg_apply_blend_color(c2);
+    T(d3d11_mock_num_calls() == 1);
+    T(blend_state_is(bs0, c2));
+    // the draw doesn't set the state again
+    sg_draw(0, 3, 1);
+    T(COUNT(DRAW) == 1);
+    T(COUNT(OM_SET_BLEND_STATE) == 1);
+    // the same pipeline again restores the blend color of the pipeline
+    sg_apply_pipeline(pip0);
+    T(blend_state_is(bs0, c0));
+    // the state object of the current pipeline is used
+    sg_apply_pipeline(pip1);
+    T(blend_state_is(bs1, c1));
+    sg_apply_blend_color(c2);
+    T(blend_state_is(bs1, c2));
+    sg_end_pass();
+    sg_commit();
+    T(num_log_items == 0);
+    rtv->lpVtbl->Release(rtv);
+    dsv->lpVtbl->Release(dsv);
+    teardown();
+}
+
+UTEST(sokol_gfx_d3d11, apply_stencil_ref_blend_color_frame_stats) {
+    setup();
+    ID3D11RenderTargetView* rtv = d3d11_mock_create_rtv(mock_dev);
+    ID3D11DepthStencilView* dsv = d3d11_mock_create_dsv(mock_dev);
+    sg_pipeline pip = make_dyn_state_pipeline(make_test_shader(), 3, (sg_color){0});
+    sg_enable_stats();
+    begin_depth_stencil_swapchain_pass(rtv, dsv);
+    sg_apply_pipeline(pip);
+    sg_apply_stencil_ref(1);
+    sg_apply_stencil_ref(2);
+    sg_apply_blend_color((sg_color){ 1.0f, 1.0f, 1.0f, 1.0f });
+    sg_end_pass();
+    sg_commit();
+    const sg_stats stats = sg_query_stats();
+    // sg_apply_pipeline() also sets both states
+    T(stats.prev_frame.d3d11.pipeline.num_om_set_depth_stencil_state == 3);
+    T(stats.prev_frame.d3d11.pipeline.num_om_set_blend_state == 2);
+    T(stats.prev_frame.d3d11.pipeline.num_rs_set_state == 1);
+    sg_disable_stats();
+    rtv->lpVtbl->Release(rtv);
+    dsv->lpVtbl->Release(dsv);
+    teardown();
+}
+
+// calls which fail validation or are skipped don't reach the D3D11 backend
+UTEST(sokol_gfx_d3d11, apply_stencil_ref_blend_color_validation_skips_backend) {
+    setup();
+    const sg_color white = { 1.0f, 1.0f, 1.0f, 1.0f };
+    ID3D11RenderTargetView* rtv = d3d11_mock_create_rtv(mock_dev);
+    ID3D11DepthStencilView* dsv = d3d11_mock_create_dsv(mock_dev);
+    sg_pipeline pip = make_dyn_state_pipeline(make_test_shader(), 3, (sg_color){0});
+    sg_pipeline failed_pip = sg_alloc_pipeline();
+    sg_fail_pipeline(failed_pip);
+    sg_pipeline cpip = make_compute_pipeline();
+    d3d11_mock_clear_calls();
+    // outside a pass
+    sg_apply_stencil_ref(1);
+    sg_apply_blend_color(white);
+    T(num_log_items == 0);
+    T(d3d11_mock_num_calls() == 0);
+    begin_depth_stencil_swapchain_pass(rtv, dsv);
+    d3d11_mock_clear_calls();
+    // no pipeline applied
+    sg_apply_stencil_ref(1);
+    T(logged(SG_LOGITEM_VALIDATE_ASREF_NO_PIPELINE));
+    sg_apply_blend_color(white);
+    T(logged(SG_LOGITEM_VALIDATE_ABC_NO_PIPELINE));
+    T(d3d11_mock_num_calls() == 0);
+    // a failed pipeline after a valid pipeline
+    sg_apply_pipeline(pip);
+    sg_apply_pipeline(failed_pip);
+    d3d11_mock_clear_calls();
+    reset_log();
+    sg_apply_stencil_ref(2);
+    sg_apply_blend_color(white);
+    T(num_log_items == 0);
+    T(d3d11_mock_num_calls() == 0);
+    // a destroyed pipeline
+    sg_apply_pipeline(pip);
+    sg_destroy_pipeline(pip);
+    d3d11_mock_clear_calls();
+    sg_apply_stencil_ref(2);
+    T(logged(SG_LOGITEM_VALIDATE_ASREF_PIPELINE_ALIVE));
+    sg_apply_blend_color(white);
+    T(logged(SG_LOGITEM_VALIDATE_ABC_PIPELINE_ALIVE));
+    T(d3d11_mock_num_calls() == 0);
+    sg_end_pass();
+    // in a compute pass
+    sg_begin_pass(&(sg_pass){ .compute = true });
+    sg_apply_pipeline(cpip);
+    d3d11_mock_clear_calls();
+    reset_log();
+    sg_apply_stencil_ref(2);
+    T(logged(SG_LOGITEM_VALIDATE_ASREF_RENDERPASS_EXPECTED));
+    sg_apply_blend_color(white);
+    T(logged(SG_LOGITEM_VALIDATE_ABC_RENDERPASS_EXPECTED));
+    T(d3d11_mock_num_calls() == 0);
+    sg_end_pass();
+    sg_commit();
+    rtv->lpVtbl->Release(rtv);
+    dsv->lpVtbl->Release(dsv);
     teardown();
 }
 
