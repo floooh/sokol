@@ -5216,7 +5216,7 @@ _SOKOL_PRIVATE void _sapp_vk_swapchain_next(void) {
         }
     }
     SOKOL_ASSERT(_sapp.vk.swapchain);
-    // wait until the frame which last used this acquire slot in done on the GPU,
+    // wait until the frame which last used this acquire slot is done on the GPU,
     // this is needed before the slot's present_complete_sem can be signalled again
     VkFence frame_done_fence = _sapp.vk.acquire[_sapp.vk.acquire_slot].frame_done_fence;
     VkResult wait_res;
