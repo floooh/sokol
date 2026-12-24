@@ -35,6 +35,9 @@ Aras Pranckevičius, PC/web port via sokol ([source](https://github.com/aras-p/d
 
 - A 'single-file' [Pacman clone in C99](https://github.com/floooh/pacman.c/), also available in [Zig](https://github.com/floooh/pacman.zig/)
 
+- [Sokol Knight](https://floooh.github.io/llm-knight-test/knight.html) a little vibe-doodle tinkering
+  with proc-gen for cartoon characters
+
 - [Soluna](https://github.com/cloudwu/soluna), a framework to make 2D games in Lua by @cloudwu
 
 - [Deep Future](https://github.com/cloudwu/deepfuture): ...and a game implemented with Soluna
