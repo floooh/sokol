@@ -5127,6 +5127,7 @@ typedef struct sg_image_info {
     sg_slot_info slot;              // resource pool slot info
     int num_slots;                  // number of renaming-slots (>1 for write-transient images)
     int active_slot;                // currently active write-slot for write-transient images
+    bool has_content;               // false if the image content is known to be undefined
 } sg_image_info;
 
 typedef struct sg_sampler_info {
@@ -5891,6 +5892,7 @@ typedef struct sg_stats {
     _SG_LOGITEM_XMACRO(VALIDATE_ABND_TEXVIEW_EXPECTED_NON_MULTISAMPLED_IMAGE, "sg_apply_bindings: texture bindings expects image with sample_count == 1") \
     _SG_LOGITEM_XMACRO(VALIDATE_ABND_TEXVIEW_EXPECTED_FILTERABLE_IMAGE, "sg_apply_bindings: filterable image expected") \
     _SG_LOGITEM_XMACRO(VALIDATE_ABND_TEXVIEW_EXPECTED_DEPTH_IMAGE, "sg_apply_bindings: depth image expected") \
+    _SG_LOGITEM_XMACRO(VALIDATE_ABND_TEXVIEW_IMAGE_NO_CONTENT, "sg_apply_bindings: image of texture view has undefined content (never written, or has been rendered with SG_STOREACTION_DONTCARE)") \
     _SG_LOGITEM_XMACRO(VALIDATE_ABND_SIMGVIEW_COMPUTE_PASS_EXPECTED, "sg_apply_bindings: storage image bindings can only appear on compute passes") \
     _SG_LOGITEM_XMACRO(VALIDATE_ABND_SIMGVIEW_IMAGETYPE_MISMATCH, "sg_apply_bindings: image type of bound storage image doesn't match shader desc") \
     _SG_LOGITEM_XMACRO(VALIDATE_ABND_SIMGVIEW_ACCESSFORMAT, "sg_apply_bindings: pixel format of storage image view doesn't match access format in shader desc") \
@@ -7518,6 +7520,7 @@ typedef struct {
     struct {
         uint32_t bind_frame_index;  // last frame index the image was bound
         uint32_t copy_src_frame_index; // last frame index the image was used as copy-source
+        bool has_content;   // false if the image content is known to be undefined
     } validate;
     sg_image_type type;
     int width;
@@ -9527,6 +9530,12 @@ _SOKOL_PRIVATE void _sg_image_common_init(_sg_image_common_t* cmn, const sg_imag
     cmn->usage = desc->usage;
     cmn->pixel_format = desc->pixel_format;
     cmn->sample_count = desc->sample_count;
+    // NOTE: injected textures are expected to have valid content
+    const bool injected = (0 != desc->gl_texture)
+        || (0 != desc->mtl_texture)
+        || (0 != desc->d3d11_texture)
+        || (0 != desc->wgpu_texture);
+    cmn->validate.has_content = (0 != desc->data.ptr) || injected;
 }
 
 _SOKOL_PRIVATE void _sg_sampler_common_init(_sg_sampler_common_t* cmn, const sg_sampler_desc* desc) {
@@ -22430,6 +22439,7 @@ _SOKOL_PRIVATE void _sg_vk_barrier_on_apply_bindings(VkCommandBuffer cmd_buf, co
         //  https://github.com/floooh/sokol/issues/1598
         //
         // Technically this check should go into the validation layer!
+        // (NOTE: it is now for images)
         for (size_t i = 0; i < SG_MAX_VERTEXBUFFER_BINDSLOTS; i++) {
             if (bnd->vbs[i] && !bnd->vbs[i]->cmn.usage.write_transient) {
                 SOKOL_ASSERT(0 != (bnd->vbs[i]->vk.cur_access & _SG_VK_ACCESS_VERTEXBUFFER));
@@ -27574,6 +27584,8 @@ _SOKOL_PRIVATE bool _sg_validate_apply_bindings(const sg_bindings* bindings) {
                                     }
                                     if (img->cmn.usage.write_transient) {
                                         _sg.validate.write_image_transient_missing |= img->cmn.write_transient_frame_index != _sg.frame_index;
+                                    } else {
+                                        _SG_VALIDATE(img->cmn.validate.has_content, VALIDATE_ABND_TEXVIEW_IMAGE_NO_CONTENT);
                                     }
                                 }
                             } else if (shd->cmn.views[i].view_type == SG_VIEWTYPE_STORAGEBUFFER) {
@@ -28888,6 +28900,35 @@ _SOKOL_PRIVATE void _sg_uninit_view(_sg_view_t* view) {
     _sg_resource_stats_inc(views.uninited);
 }
 
+_SOKOL_PRIVATE void _sg_set_attachment_has_content(const _sg_view_t* view_or_null, bool has_content) {
+    if (view_or_null) {
+        const _sg_view_t* view = view_or_null;
+        _sg_image_t* img = _sg_image_ref_ptr_or_null(&view->cmn.img.ref);
+        if (img) {
+            img->cmn.validate.has_content = has_content;
+        }
+    }
+}
+
+_SOKOL_PRIVATE void _sg_update_attachments_has_content(const _sg_attachments_ptrs_t* atts, const sg_pass_action* action) {
+    SOKOL_ASSERT(atts && action);
+    for (int i = 0; i < atts->num_color_views; i++) {
+        _sg_set_attachment_has_content(atts->color_views[i], action->colors[i].store_action == SG_STOREACTION_STORE);
+        _sg_set_attachment_has_content(atts->resolve_views[i], true);
+    }
+    _sg_set_attachment_has_content(atts->ds_view, action->depth.store_action == SG_STOREACTION_STORE);
+}
+
+_SOKOL_PRIVATE void _sg_update_storage_images_has_content(const _sg_bindings_ptrs_t* bnd) {
+    SOKOL_ASSERT(bnd);
+    for (size_t i = 0; i < SG_MAX_VIEW_BINDSLOTS; i++) {
+        const _sg_view_t* view = bnd->views[i];
+        if (view && (view->cmn.type == SG_VIEWTYPE_STORAGEIMAGE)) {
+            _sg_image_ref_ptr(&view->cmn.img.ref)->cmn.validate.has_content = true;
+        }
+    }
+}
+
 _SOKOL_PRIVATE void _sg_setup_commit_listeners(const sg_desc* desc) {
     SOKOL_ASSERT(desc->max_commit_listeners > 0);
     SOKOL_ASSERT(0 == _sg.commit_listeners.items);
@@ -30025,7 +30066,9 @@ SOKOL_API_IMPL void sg_apply_bindings(const sg_bindings* bindings) {
     }
 
     if (!_sg_skipdraw_bnd()) {
-        if (!_sg_apply_bindings(&bnd)) {
+        if (_sg_apply_bindings(&bnd)) {
+            _sg_update_storage_images_has_content(&bnd);
+        } else {
             _sg_skipdraw_set_bnd();
         }
     }
@@ -30216,6 +30259,9 @@ SOKOL_API_IMPL void sg_end_pass(void) {
     if (!_sg.cur_pass.swapchain.invalid) {
         const _sg_attachments_ptrs_t atts_ptrs = _sg_attachments_ptrs(&_sg.cur_pass.atts);
         _sg_end_pass(&atts_ptrs);
+        if (_sg.cur_pass.valid && !atts_ptrs.empty) {
+            _sg_update_attachments_has_content(&atts_ptrs, &_sg.cur_pass.action);
+        }
     }
     _sg.cur_pip = _sg_pipeline_ref(0);
     _sg_clear(&_sg.cur_pass, sizeof(_sg.cur_pass));
@@ -30292,6 +30338,7 @@ SOKOL_API_IMPL void sg_write_image_transient(const sg_write_image_desc* desc) {
             }
         }
         _sg_write_image_transient(img, &desc_def, first_time_in_frame);
+        img->cmn.validate.has_content = true;
     }
     _SG_TRACE_ARGS(write_image_transient, desc);
 }
@@ -30332,6 +30379,7 @@ SOKOL_API_IMPL void sg_write_image_unsealed(const sg_write_image_desc* desc) {
     sg_write_image_desc desc_def = _sg_write_image_desc_defaults(img, desc);
     if (_sg_validate_write_image_unsealed(img, &desc_def)) {
         _sg_write_image_unsealed(img, &desc_def);
+        img->cmn.validate.has_content = true;
     }
     _SG_TRACE_ARGS(write_image_unsealed, desc);
 }
@@ -30427,6 +30475,7 @@ SOKOL_API_IMPL void sg_copy_buffer_to_image(const sg_copy_buffer_to_image_desc* 
             desc_def.size.num_slices);
         _sg_stats_add(size_copy_buffer_to_image, (uint32_t)stats_copy_size);
         _sg_copy_buffer_to_image(src_buf, dst_img, &desc_def);
+        dst_img->cmn.validate.has_content = true;
     }
     _SG_TRACE_ARGS(copy_buffer_to_image, desc);
 }
@@ -30466,6 +30515,7 @@ SOKOL_API_IMPL void sg_copy_image_to_image(const sg_copy_image_to_image_desc* de
             desc_def.size.num_slices);
         _sg_stats_add(size_copy_image_to_image, (uint32_t)stats_copy_size);
         _sg_copy_image_to_image(src_img, dst_img, &desc_def);
+        dst_img->cmn.validate.has_content |= src_img->cmn.validate.has_content;
     }
     _SG_TRACE_ARGS(copy_image_to_image, desc);
 }
@@ -30541,6 +30591,7 @@ SOKOL_API_IMPL sg_image_info sg_query_image_info(sg_image img_id) {
         info.num_slots = img->cmn.num_slots;
         info.active_slot = img->cmn.active_slot;
         #endif
+        info.has_content = img->cmn.validate.has_content;
     }
     return info;
 }
