@@ -3569,6 +3569,10 @@ _SOKOL_PRIVATE void _sgimgui_draw_image(_sgimgui_t* ctx, sg_image img, float* op
         _sgimgui_igtext("Image not in valid state.");
         return;
     }
+    if (!sg_query_image_info(img).has_content) {
+        _sgimgui_igtext("Image has no content.");
+        return;
+    }
     // try to find a texture view for the image
     sg_view view = {SG_INVALID_ID};
     for (int i = 0; i < ctx->view_window.num_slots; i++) {
@@ -3940,6 +3944,7 @@ _SOKOL_PRIVATE void _sgimgui_draw_image_panel(_sgimgui_t* ctx, sg_image img) {
             _sgimgui_igtext("Num Mipmaps:    %d", desc->num_mipmaps);
             _sgimgui_igtext("Pixel Format:   %s", _sgimgui_pixelformat_string(desc->pixel_format));
             _sgimgui_igtext("Sample Count:   %d", desc->sample_count);
+            _sgimgui_igtext("Has Content:    %s", _sgimgui_bool_string(info.has_content));
             _sgimgui_igseparator();
             _sgimgui_igtext("Num Slots:     %d", info.num_slots);
             _sgimgui_igtext("Active Slot:   %d", info.active_slot);
