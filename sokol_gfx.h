@@ -7742,8 +7742,8 @@ typedef _sg_gl_shader_t _sg_shader_t;
 
 typedef struct {
     int8_t vb_index;        // -1 if attr is not enabled
-    int8_t divisor;         // -1 if not initialized
-    uint8_t stride;
+    int16_t divisor;         // -1 if not initialized
+    uint16_t stride;
     uint8_t size;
     uint8_t normalized;
     int offset;
@@ -13007,10 +13007,10 @@ _SOKOL_PRIVATE sg_resource_state _sg_gl_create_pipeline(_sg_pipeline_t* pip, con
             if (step_func == SG_VERTEXSTEP_PER_VERTEX) {
                 gl_attr->divisor = 0;
             } else {
-                gl_attr->divisor = (int8_t) step_rate;
+                gl_attr->divisor = (int16_t) step_rate;
             }
             SOKOL_ASSERT(l_state->stride > 0);
-            gl_attr->stride = (uint8_t) l_state->stride;
+            gl_attr->stride = (uint16_t) l_state->stride;
             gl_attr->offset = a_state->offset;
             gl_attr->size = (uint8_t) _sg_gl_vertexformat_size(a_state->format);
             gl_attr->type = _sg_gl_vertexformat_type(a_state->format);
