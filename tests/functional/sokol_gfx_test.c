@@ -8690,3 +8690,543 @@ UTEST(sokol_gfx, dyn_state_trace_hooks) {
     sg_commit();
     sg_shutdown();
 }
+
+// image content validation, sampling an image with undefined content is an error
+
+typedef struct {
+    sg_pipeline color_pip;  // samples a 2D color image
+    sg_pipeline depth_pip;  // samples a 2D depth image
+    sg_pipeline cs_write_pip;   // writes a 2D storage image
+    sg_pipeline cs_read_pip;    // samples a 2D color image in a compute shader
+} content_setup_t;
+
+static sg_pipeline create_content_texture_pipeline(sg_image_sample_type sample_type) {
+    return sg_make_pipeline(&(sg_pipeline_desc){
+        .shader = sg_make_shader(&(sg_shader_desc){
+            .views[0].texture = {
+                .stage = SG_SHADERSTAGE_FRAGMENT,
+                .image_type = SG_IMAGETYPE_2D,
+                .sample_type = sample_type,
+            },
+        }),
+    });
+}
+
+// NOTE: call this after setup(), and only once per test
+static content_setup_t create_content_setup(void) {
+    // the dummy backend has no compute support, fake it for the storage image tests
+    _sg.features.compute = true;
+    _sg.formats[SG_PIXELFORMAT_RGBA8].write = true;
+    return (content_setup_t){
+        .color_pip = create_content_texture_pipeline(SG_IMAGESAMPLETYPE_FLOAT),
+        .depth_pip = create_content_texture_pipeline(SG_IMAGESAMPLETYPE_DEPTH),
+        .cs_write_pip = sg_make_pipeline(&(sg_pipeline_desc){
+            .compute = true,
+            .shader = sg_make_shader(&(sg_shader_desc){
+                .compute_func.source = "cs",
+                .views[0].storage_image = {
+                    .stage = SG_SHADERSTAGE_COMPUTE,
+                    .image_type = SG_IMAGETYPE_2D,
+                    .access_format = SG_PIXELFORMAT_RGBA8,
+                    .writeonly = true,
+                },
+            }),
+        }),
+        .cs_read_pip = sg_make_pipeline(&(sg_pipeline_desc){
+            .compute = true,
+            .shader = sg_make_shader(&(sg_shader_desc){
+                .compute_func.source = "cs",
+                .views[0].texture = {
+                    .stage = SG_SHADERSTAGE_COMPUTE,
+                    .image_type = SG_IMAGETYPE_2D,
+                    .sample_type = SG_IMAGESAMPLETYPE_FLOAT,
+                },
+            }),
+        }),
+    };
+}
+
+static sg_image create_content_image(sg_image_usage usage, sg_pixel_format fmt, int sample_count) {
+    return sg_make_image(&(sg_image_desc){
+        .usage = usage,
+        .width = 8,
+        .height = 8,
+        .pixel_format = fmt,
+        .sample_count = sample_count,
+    });
+}
+
+static sg_view create_content_texture_view(sg_image img) {
+    return sg_make_view(&(sg_view_desc){ .texture.image = img });
+}
+
+static bool query_has_content(sg_image img) {
+    return sg_query_image_info(img).has_content;
+}
+
+// bind the image as texture in a render pass, only keeps the log items of sg_apply_bindings()
+static void content_bind(const content_setup_t* s, sg_image img) {
+    const bool is_depth = sg_query_image_pixelformat(img) == SG_PIXELFORMAT_DEPTH;
+    sg_view view = create_content_texture_view(img);
+    sg_begin_pass(ndv_render_pass());
+    sg_apply_pipeline(is_depth ? s->depth_pip : s->color_pip);
+    reset_log_items();
+    sg_apply_bindings(&(sg_bindings){ .views[0] = view });
+    sg_end_pass();
+    sg_destroy_view(view);
+}
+
+static bool content_error_logged(void) {
+    return (num_log_called == 2)
+        && (log_items[0] == SG_LOGITEM_VALIDATE_ABND_TEXVIEW_IMAGE_NO_CONTENT)
+        && (log_items[1] == SG_LOGITEM_VALIDATION_FAILED);
+}
+
+#define T_CONTENT(s, img) { \
+    T(query_has_content(img)); \
+    content_bind(s, img); \
+    T(num_log_called == 0); \
+}
+
+#define T_NO_CONTENT(s, img) { \
+    T(!query_has_content(img)); \
+    content_bind(s, img); \
+    T(content_error_logged()); \
+}
+
+static void content_color_pass(sg_view color, sg_view resolve, sg_store_action store_action) {
+    sg_begin_pass(&(sg_pass){
+        .action.colors[0].store_action = store_action,
+        .attachments = { .colors[0] = color, .resolves[0] = resolve },
+    });
+    sg_end_pass();
+}
+
+static void content_depth_pass(sg_view depth, sg_store_action depth_store_action, sg_store_action stencil_store_action) {
+    sg_begin_pass(&(sg_pass){
+        .action = {
+            .depth.store_action = depth_store_action,
+            .stencil.store_action = stencil_store_action,
+        },
+        .attachments.depth_stencil = depth,
+    });
+    sg_end_pass();
+}
+
+UTEST(sokol_gfx, image_content_initial_data) {
+    setup(&(sg_desc){0});
+    const content_setup_t s = create_content_setup();
+    const uint32_t pixels[8 * 8] = {0};
+    sg_image img = sg_make_image(&(sg_image_desc){
+        .width = 8,
+        .height = 8,
+        .pixel_format = SG_PIXELFORMAT_RGBA8,
+        .data = SG_RANGE(pixels),
+    });
+    T(num_log_called == 0);
+    T_CONTENT(&s, img);
+    sg_shutdown();
+}
+
+// injected textures are expected to have content
+UTEST(sokol_gfx, image_content_injected) {
+    setup(&(sg_desc){0});
+    const content_setup_t s = create_content_setup();
+    const int dummy = 0;
+    sg_image_desc descs[4] = {
+        { .gl_texture = 1 },
+        { .mtl_texture = &dummy },
+        { .d3d11_texture = &dummy },
+        { .wgpu_texture = &dummy },
+    };
+    for (size_t i = 0; i < 4; i++) {
+        descs[i].width = 8;
+        descs[i].height = 8;
+        descs[i].pixel_format = SG_PIXELFORMAT_RGBA8;
+        reset_log_items();
+        sg_image img = sg_make_image(&descs[i]);
+        T(num_log_called == 0);
+        T_CONTENT(&s, img);
+    }
+    sg_shutdown();
+}
+
+UTEST(sokol_gfx, image_content_write_unsealed) {
+    setup(&(sg_desc){0});
+    const content_setup_t s = create_content_setup();
+    const sg_image_usage usage = { .write_unsealed = true };
+    const uint32_t pixels[8 * 8] = {0};
+    sg_image img = create_content_image(usage, SG_PIXELFORMAT_RGBA8, 1);
+    T(!query_has_content(img));
+    sg_write_image_unsealed(&(sg_write_image_desc){ .src.data = SG_RANGE(pixels), .dst.image = img });
+    sg_seal_image(img);
+    T(num_log_called == 0);
+    T_CONTENT(&s, img);
+    // sealed without a write
+    sg_image empty_img = create_content_image(usage, SG_PIXELFORMAT_RGBA8, 1);
+    sg_seal_image(empty_img);
+    T_NO_CONTENT(&s, empty_img);
+    sg_shutdown();
+}
+
+// for transient images a missing write is only reported in sg_draw()
+UTEST(sokol_gfx, image_content_write_transient) {
+    setup(&(sg_desc){0});
+    const content_setup_t s = create_content_setup();
+    const uint32_t pixels[8 * 8] = {0};
+    sg_image img = create_content_image((sg_image_usage){ .write_transient = true }, SG_PIXELFORMAT_RGBA8, 1);
+    sg_view view = create_content_texture_view(img);
+    T(!query_has_content(img));
+    sg_begin_pass(ndv_render_pass());
+    sg_apply_pipeline(s.color_pip);
+    sg_apply_bindings(&(sg_bindings){ .views[0] = view });
+    T(num_log_called == 0);
+    sg_draw(0, 3, 1);
+    T(log_items[0] == SG_LOGITEM_VALIDATE_DRAW_WRITE_IMAGE_TRANSIENT_MISSING);
+    T(log_items[1] == SG_LOGITEM_VALIDATION_FAILED);
+    T(num_log_called == 2);
+    sg_end_pass();
+    sg_commit();
+    sg_write_image_transient(&(sg_write_image_desc){ .src.data = SG_RANGE(pixels), .dst.image = img });
+    T_CONTENT(&s, img);
+    sg_shutdown();
+}
+
+UTEST(sokol_gfx, image_content_copy_buffer_to_image) {
+    setup(&(sg_desc){0});
+    const content_setup_t s = create_content_setup();
+    sg_buffer src = create_staging_buffer(8 * 8 * 4);
+    sg_image dst = create_copy_dst_image(8, 8);
+    T(num_log_called == 0);
+    T_NO_CONTENT(&s, dst);
+    // a rejected copy must not change the flag
+    reset_log_items();
+    sg_copy_buffer_to_image(&(sg_copy_buffer_to_image_desc){ .src.buffer = src, .dst = { .image = dst, .mip_level = 1 } });
+    T(num_log_called > 0);
+    T_NO_CONTENT(&s, dst);
+    reset_log_items();
+    sg_copy_buffer_to_image(&(sg_copy_buffer_to_image_desc){ .src.buffer = src, .dst.image = dst });
+    T(num_log_called == 0);
+    T_CONTENT(&s, dst);
+    sg_shutdown();
+}
+
+// the dst image gets content from a src image with content, and never loses content
+UTEST(sokol_gfx, image_content_copy_image_to_image) {
+    setup(&(sg_desc){0});
+    const content_setup_t s = create_content_setup();
+    sg_buffer buf = create_staging_buffer(8 * 8 * 4);
+    sg_image empty_img = create_copy_image_2d(8, 8);
+    sg_image img = create_copy_image_2d(8, 8);
+    sg_image dst = create_copy_image_2d(8, 8);
+    sg_copy_buffer_to_image(&(sg_copy_buffer_to_image_desc){ .src.buffer = buf, .dst.image = img });
+    // copying from an image without content is not an error
+    sg_copy_image_to_image(&(sg_copy_image_to_image_desc){ .src.image = empty_img, .dst.image = dst });
+    T(num_log_called == 0);
+    T_NO_CONTENT(&s, dst);
+    reset_log_items();
+    sg_copy_image_to_image(&(sg_copy_image_to_image_desc){ .src.image = img, .dst.image = dst });
+    T(num_log_called == 0);
+    T_CONTENT(&s, dst);
+    sg_copy_image_to_image(&(sg_copy_image_to_image_desc){ .src.image = empty_img, .dst.image = dst });
+    T(num_log_called == 0);
+    T_CONTENT(&s, dst);
+    sg_shutdown();
+}
+
+UTEST(sokol_gfx, image_content_color_attachment) {
+    setup(&(sg_desc){0});
+    const content_setup_t s = create_content_setup();
+    sg_image img = create_content_image((sg_image_usage){ .color_attachment = true }, SG_PIXELFORMAT_RGBA8, 1);
+    sg_view att = sg_make_view(&(sg_view_desc){ .color_attachment.image = img });
+    const sg_view no_view = {0};
+    T(num_log_called == 0);
+    T_NO_CONTENT(&s, img);
+    // default store action is STORE
+    content_color_pass(att, no_view, _SG_STOREACTION_DEFAULT);
+    T_CONTENT(&s, img);
+    content_color_pass(att, no_view, SG_STOREACTION_DONTCARE);
+    T_NO_CONTENT(&s, img);
+    content_color_pass(att, no_view, SG_STOREACTION_STORE);
+    T_CONTENT(&s, img);
+    sg_shutdown();
+}
+
+// the resolve image gets content independent of the store action
+UTEST(sokol_gfx, image_content_resolve_attachment) {
+    setup(&(sg_desc){0});
+    const content_setup_t s = create_content_setup();
+    sg_image msaa_img = create_content_image((sg_image_usage){ .color_attachment = true }, SG_PIXELFORMAT_RGBA8, 4);
+    sg_image resolve_img = create_content_image((sg_image_usage){ .resolve_attachment = true }, SG_PIXELFORMAT_RGBA8, 1);
+    sg_view msaa_att = sg_make_view(&(sg_view_desc){ .color_attachment.image = msaa_img });
+    sg_view resolve_att = sg_make_view(&(sg_view_desc){ .resolve_attachment.image = resolve_img });
+    T(num_log_called == 0);
+    T_NO_CONTENT(&s, resolve_img);
+    reset_log_items();
+    content_color_pass(msaa_att, resolve_att, SG_STOREACTION_DONTCARE);
+    T(num_log_called == 0);
+    T(!query_has_content(msaa_img));
+    T_CONTENT(&s, resolve_img);
+    content_color_pass(msaa_att, resolve_att, SG_STOREACTION_STORE);
+    T(query_has_content(msaa_img));
+    T_CONTENT(&s, resolve_img);
+    sg_shutdown();
+}
+
+UTEST(sokol_gfx, image_content_depth_attachment) {
+    setup(&(sg_desc){0});
+    const content_setup_t s = create_content_setup();
+    sg_image img = create_content_image((sg_image_usage){ .depth_stencil_attachment = true }, SG_PIXELFORMAT_DEPTH, 1);
+    sg_view att = sg_make_view(&(sg_view_desc){ .depth_stencil_attachment.image = img });
+    T(num_log_called == 0);
+    T_NO_CONTENT(&s, img);
+    content_depth_pass(att, SG_STOREACTION_STORE, _SG_STOREACTION_DEFAULT);
+    T_CONTENT(&s, img);
+    // default store action is DONTCARE
+    content_depth_pass(att, _SG_STOREACTION_DEFAULT, _SG_STOREACTION_DEFAULT);
+    T_NO_CONTENT(&s, img);
+    // the stencil store action is ignored
+    content_depth_pass(att, SG_STOREACTION_DONTCARE, SG_STOREACTION_STORE);
+    T_NO_CONTENT(&s, img);
+    sg_shutdown();
+}
+
+// a storage image has content after binding, also in the same compute pass
+UTEST(sokol_gfx, image_content_storage_image) {
+    setup(&(sg_desc){0});
+    const content_setup_t s = create_content_setup();
+    sg_image img = create_content_image((sg_image_usage){ .storage_image = true }, SG_PIXELFORMAT_RGBA8, 1);
+    sg_view simg_view = sg_make_view(&(sg_view_desc){ .storage_image.image = img });
+    sg_view tex_view = create_content_texture_view(img);
+    T(num_log_called == 0);
+    T_NO_CONTENT(&s, img);
+    // the check also happens in compute passes
+    sg_begin_pass(ndv_compute_pass());
+    sg_apply_pipeline(s.cs_read_pip);
+    reset_log_items();
+    sg_apply_bindings(&(sg_bindings){ .views[0] = tex_view });
+    T(content_error_logged());
+    sg_end_pass();
+    // write and sample in the same pass
+    reset_log_items();
+    sg_begin_pass(ndv_compute_pass());
+    sg_apply_pipeline(s.cs_write_pip);
+    sg_apply_bindings(&(sg_bindings){ .views[0] = simg_view });
+    sg_dispatch(1, 1, 1);
+    sg_apply_pipeline(s.cs_read_pip);
+    sg_apply_bindings(&(sg_bindings){ .views[0] = tex_view });
+    sg_dispatch(1, 1, 1);
+    sg_end_pass();
+    T(num_log_called == 0);
+    // ...and in a later pass
+    T_CONTENT(&s, img);
+    sg_shutdown();
+}
+
+// intended: content is tracked per image, not per mip level or slice, rendering one
+// slice with DONTCARE also makes the other slices undefined
+UTEST(sokol_gfx, image_content_tracked_per_image) {
+    setup(&(sg_desc){0});
+    sg_image img = sg_make_image(&(sg_image_desc){
+        .type = SG_IMAGETYPE_ARRAY,
+        .usage.color_attachment = true,
+        .width = 8,
+        .height = 8,
+        .num_slices = 2,
+        .pixel_format = SG_PIXELFORMAT_RGBA8,
+    });
+    sg_view att0 = sg_make_view(&(sg_view_desc){ .color_attachment = { .image = img, .slice = 0 } });
+    sg_view att1 = sg_make_view(&(sg_view_desc){ .color_attachment = { .image = img, .slice = 1 } });
+    sg_view slice0_view = sg_make_view(&(sg_view_desc){
+        .texture = { .image = img, .slices = { .base = 0, .count = 1 } },
+    });
+    sg_pipeline pip = sg_make_pipeline(&(sg_pipeline_desc){
+        .shader = sg_make_shader(&(sg_shader_desc){
+            .views[0].texture = {
+                .stage = SG_SHADERSTAGE_FRAGMENT,
+                .image_type = SG_IMAGETYPE_ARRAY,
+                .sample_type = SG_IMAGESAMPLETYPE_FLOAT,
+            },
+        }),
+    });
+    const sg_view no_view = {0};
+    content_color_pass(att0, no_view, SG_STOREACTION_STORE);
+    T(query_has_content(img));
+    sg_begin_pass(ndv_render_pass());
+    sg_apply_pipeline(pip);
+    sg_apply_bindings(&(sg_bindings){ .views[0] = slice0_view });
+    sg_end_pass();
+    T(num_log_called == 0);
+    content_color_pass(att1, no_view, SG_STOREACTION_DONTCARE);
+    T(!query_has_content(img));
+    sg_begin_pass(ndv_render_pass());
+    sg_apply_pipeline(pip);
+    sg_apply_bindings(&(sg_bindings){ .views[0] = slice0_view });
+    sg_end_pass();
+    T(content_error_logged());
+    // storing any slice makes the whole image defined again
+    content_color_pass(att1, no_view, SG_STOREACTION_STORE);
+    T(query_has_content(img));
+    sg_shutdown();
+}
+
+// intended: when a compute pass is silently skipped because another binding is not valid
+// yet, its storage image doesn't get content, and sampling the image is an error
+UTEST(sokol_gfx, image_content_storage_image_skipped_compute) {
+    setup(&(sg_desc){0});
+    const content_setup_t s = create_content_setup();
+    sg_image img = create_content_image((sg_image_usage){ .storage_image = true }, SG_PIXELFORMAT_RGBA8, 1);
+    sg_view simg_view = sg_make_view(&(sg_view_desc){ .storage_image.image = img });
+    // the input image and view are initialized later (e.g. async loading)
+    sg_image input_img = sg_alloc_image();
+    sg_view input_view = sg_alloc_view();
+    sg_pipeline pip = sg_make_pipeline(&(sg_pipeline_desc){
+        .compute = true,
+        .shader = sg_make_shader(&(sg_shader_desc){
+            .compute_func.source = "cs",
+            .views = {
+                [0].texture = {
+                    .stage = SG_SHADERSTAGE_COMPUTE,
+                    .image_type = SG_IMAGETYPE_2D,
+                    .sample_type = SG_IMAGESAMPLETYPE_FLOAT,
+                },
+                [1].storage_image = {
+                    .stage = SG_SHADERSTAGE_COMPUTE,
+                    .image_type = SG_IMAGETYPE_2D,
+                    .access_format = SG_PIXELFORMAT_RGBA8,
+                    .writeonly = true,
+                },
+            },
+        }),
+    });
+    const sg_bindings bindings = { .views = { [0] = input_view, [1] = simg_view } };
+    sg_begin_pass(ndv_compute_pass());
+    sg_apply_pipeline(pip);
+    sg_apply_bindings(&bindings);
+    sg_dispatch(1, 1, 1);
+    sg_end_pass();
+    T(num_log_called == 0);
+    T_NO_CONTENT(&s, img);
+    // the same pass gives the image content once the input is valid
+    const uint32_t pixels[8 * 8] = {0};
+    sg_init_image(input_img, &(sg_image_desc){
+        .width = 8,
+        .height = 8,
+        .pixel_format = SG_PIXELFORMAT_RGBA8,
+        .data = SG_RANGE(pixels),
+    });
+    sg_init_view(input_view, &(sg_view_desc){ .texture.image = input_img });
+    reset_log_items();
+    sg_begin_pass(ndv_compute_pass());
+    sg_apply_pipeline(pip);
+    sg_apply_bindings(&bindings);
+    sg_dispatch(1, 1, 1);
+    sg_end_pass();
+    T(num_log_called == 0);
+    T_CONTENT(&s, img);
+    sg_shutdown();
+}
+
+UTEST(sokol_gfx, image_content_reinit) {
+    setup(&(sg_desc){0});
+    const content_setup_t s = create_content_setup();
+    const uint32_t pixels[8 * 8] = {0};
+    sg_image_desc desc = {
+        .width = 8,
+        .height = 8,
+        .pixel_format = SG_PIXELFORMAT_RGBA8,
+        .data = SG_RANGE(pixels),
+    };
+    sg_image img = sg_make_image(&desc);
+    T_CONTENT(&s, img);
+    sg_uninit_image(img);
+    T(!query_has_content(img));
+    desc.data = (sg_range){0};
+    desc.usage.copy_dst = true;
+    sg_init_image(img, &desc);
+    T(sg_query_image_state(img) == SG_RESOURCESTATE_VALID);
+    T_NO_CONTENT(&s, img);
+    sg_shutdown();
+}
+
+// sg_image_info.has_content must also be correct without validation
+UTEST(sokol_gfx, image_content_no_validation) {
+    setup(&(sg_desc){ .disable_validation = true });
+    const content_setup_t s = create_content_setup();
+    sg_image img = create_content_image((sg_image_usage){ .color_attachment = true }, SG_PIXELFORMAT_RGBA8, 1);
+    sg_view att = sg_make_view(&(sg_view_desc){ .color_attachment.image = img });
+    const sg_view no_view = {0};
+    T(!query_has_content(img));
+    content_bind(&s, img);
+    T(num_log_called == 0);
+    content_color_pass(att, no_view, SG_STOREACTION_STORE);
+    T(query_has_content(img));
+    content_color_pass(att, no_view, SG_STOREACTION_DONTCARE);
+    T(!query_has_content(img));
+    sg_shutdown();
+}
+
+// sg_swapchain.invalid tests
+
+// an invalid swapchain pass is silently skipped
+UTEST(sokol_gfx, begin_pass_swapchain_invalid_ok) {
+    setup(&(sg_desc){0});
+    sg_pipeline pip = create_uniforms_only_pipeline();
+    const float ub[4] = {0};
+    reset_log_items();
+    sg_begin_pass(&(sg_pass){ .swapchain.invalid = true });
+    T(_sg.cur_pass.in_pass);
+    T(!_sg.cur_pass.valid);
+    sg_apply_pipeline(pip);
+    sg_apply_uniforms(0, &SG_RANGE(ub));
+    sg_draw(0, 3, 1);
+    sg_end_pass();
+    T(!_sg.cur_pass.in_pass);
+    // must not leak into the next pass
+    sg_begin_pass(ndv_render_pass());
+    T(_sg.cur_pass.valid);
+    sg_end_pass();
+    sg_commit();
+    T(num_log_called == 0);
+    sg_shutdown();
+}
+
+UTEST(sokol_gfx, begin_pass_swapchain_invalid_expect_zeroed) {
+    setup(&(sg_desc){0});
+    sg_begin_pass(&(sg_pass){ .swapchain = { .invalid = true, .width = 64 } });
+    T(log_items[0] == SG_LOGITEM_VALIDATE_BEGINPASS_SWAPCHAIN_EXPECT_WIDTH_NOTSET);
+    T(log_items[1] == SG_LOGITEM_VALIDATION_FAILED);
+    T(num_log_called == 2);
+    T(!_sg.cur_pass.valid);
+    sg_end_pass();
+    sg_shutdown();
+}
+
+// the invalid flag is ignored in offscreen and compute passes
+UTEST(sokol_gfx, begin_pass_swapchain_invalid_ignored) {
+    setup_with_compute(&(sg_desc){0});
+    sg_view att = make_test_color_att(SG_PIXELFORMAT_RGBA8);
+    reset_log_items();
+    sg_begin_pass(&(sg_pass){ .attachments.colors[0] = att, .swapchain.invalid = true });
+    T(_sg.cur_pass.valid);
+    sg_end_pass();
+    sg_begin_pass(&(sg_pass){ .compute = true, .swapchain.invalid = true });
+    T(_sg.cur_pass.valid);
+    sg_end_pass();
+    T(num_log_called == 0);
+    sg_shutdown();
+}
+
+// regression test: the invalid flag must not disable the attachment validation in offscreen passes
+UTEST(sokol_gfx, begin_pass_swapchain_invalid_validates_attachments) {
+    setup(&(sg_desc){0});
+    sg_view tex_view = create_content_texture_view(create_image());
+    T(num_log_called == 0);
+    sg_begin_pass(&(sg_pass){ .attachments.colors[0] = tex_view, .swapchain.invalid = true });
+    T(log_items[0] == SG_LOGITEM_VALIDATE_BEGINPASS_COLORATTACHMENTVIEW_TYPE);
+    T(log_items[1] == SG_LOGITEM_VALIDATION_FAILED);
+    T(num_log_called == 2);
+    T(!_sg.cur_pass.valid);
+    sg_end_pass();
+    sg_shutdown();
+}
