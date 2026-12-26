@@ -1,5 +1,31 @@
 ## Updates
 
+### 26-Dec-2026
+
+- sokol_gfx.h: a new validation layer check which catches
+  attempts to sample an image with undefined content. An
+  image has undefined content when it was initialized without
+  data, hasn't been written to yet, or was last rendered
+  to with `SG_STOREACTION_DONTCARE`. Previously this only triggered
+  an assert in the Vulkan backend but was ignored in other backends.
+
+  NOTE: If you get this new validation error when sampling a
+  depth image (e.g. for shadow mapping), check the pass action:
+  the default store action for depth attachments is `SG_STOREACTION_DONTCARE`, so this must be explicitly set to
+  `SG_STOREACTION_STORE`.
+- sokol_gfx.h: a new struct item `sg_image_info.has_content`, this
+  is false when the image content is known to be undefined.
+- sokol_gfx.h: fixed a validation gap in `sg_begin_pass()`: when
+  `sg_pass.swapchain.invalid` was set on an offscreen pass, the pass attachments were not validated.
+
+    Issue: https://github.com/floooh/sokol/issues/1691
+    PR: https://github.com/floooh/sokol/pull/1692
+
+- sokol_gfx.h gl: fixed vertex attributes with a buffer stride > 255 or an
+  instance step rate > 127 (both values were truncated to 8 bits).
+
+    Many thanks to @bluetinge for the PR: https://github.com/floooh/sokol/pull/1689
+
 ### 23-Dec-2026
 
 - sokol_gfx.h: new 'dynamic state' functions `sg_apply_stencil_ref(uint8_t sref)`
