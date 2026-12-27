@@ -21,6 +21,7 @@
         #define SOKOL_GLCORE
         #define SOKOL_GLES3
         #define SOKOL_D3D11
+        #define SOKOL_D3D12
         #define SOKOL_METAL
         #define SOKOL_WGPU
         #define SOKOL_VULKAN
@@ -2431,8 +2432,8 @@ inline void sapp_run(const sapp_desc& desc) { return sapp_run(&desc); }
 #elif defined(_WIN32)
     // Windows (D3D11 or GL)
     #define _SAPP_WIN32 (1)
-    #if !defined(SOKOL_D3D11) && !defined(SOKOL_GLCORE) && !defined(SOKOL_WGPU) && !defined(SOKOL_VULKAN) && !defined(SOKOL_NOAPI)
-    #error("sokol_app.h: unknown 3D API selected for Win32, must be SOKOL_D3D11, SOKOL_GLCORE, SOKOL_WGPU, SOKOL_VULKAN or SOKOL_NOAPI")
+    #if !defined(SOKOL_D3D11) && !defined(SOKOL_D3D12) && !defined(SOKOL_GLCORE) && !defined(SOKOL_WGPU) && !defined(SOKOL_VULKAN) && !defined(SOKOL_NOAPI)
+    #error("sokol_app.h: unknown 3D API selected for Win32, must be SOKOL_D3D11, SOKOL_D3D12, SOKOL_GLCORE, SOKOL_WGPU, SOKOL_VULKAN or SOKOL_NOAPI")
     #endif
     #if defined(SOKOL_VULKAN)
     #define VK_USE_PLATFORM_WIN32_KHR
@@ -2583,13 +2584,22 @@ inline void sapp_run(const sapp_desc& desc) { return sapp_run(&desc); }
     #include <stdio.h>  /* freopen_s() */
     #include <wchar.h>  /* wcslen() */
 
+    #if defined(SOKOL_D3D11) || defined(SOKOL_D3D12)
+    #define _SOKOL_DXGI (1)
+    #endif
+
     #pragma comment (lib, "kernel32")
     #pragma comment (lib, "user32")
     #pragma comment (lib, "shell32")    /* CommandLineToArgvW, DragQueryFileW, DragFinished */
     #pragma comment (lib, "gdi32")
+    #if defined(SOKOL_D3D12)
+        #pragma comment (lib, "d3d12")
+    #endif
     #if defined(SOKOL_D3D11)
-        #pragma comment (lib, "dxgi")
         #pragma comment (lib, "d3d11")
+    #endif
+    #if defined(_SOKOL_DXGI)
+        #pragma comment (lib, "dxgi")
     #endif
 
     #if defined(__GNUC__)
@@ -5305,20 +5315,21 @@ _SOKOL_PRIVATE void _sapp_vk_frame(void) {
 }
 #endif // SOKOL_VULKAN
 
-//>>d3d11
-#if defined(SOKOL_D3D11)
-
+//>>dxgi
+#if defined(_SOKOL_DXGI)
 #if defined(__cplusplus)
-#define _sapp_d3d11_Release(self) (self)->Release()
+#define _sapp_win32_com(obj, method, ...) ((obj)->method(__VA_ARGS__))
+#define _sapp_win32_com0(obj, method) ((obj)->method())
+#define _sapp_win32_Release(self) (self)->Release()
 #define _sapp_win32_refiid(iid) iid
 #else
-#define _sapp_d3d11_Release(self) (self)->lpVtbl->Release(self)
+#define _sapp_win32_com(obj, method, ...) ((obj)->lpVtbl->method((obj), __VA_ARGS__))
+#define _sapp_win32_com0(obj, method) ((obj)->lpVtbl->method(obj))
+#define _sapp_win32_Release(self) (self)->lpVtbl->Release(self)
 #define _sapp_win32_refiid(iid) &iid
 #endif
+#define _SAPP_SAFE_RELEASE(obj) if (obj) { _sapp_win32_Release(obj); obj=0; }
 
-#define _SAPP_SAFE_RELEASE(obj) if (obj) { _sapp_d3d11_Release(obj); obj=0; }
-
-static const IID _sapp_IID_ID3D11Texture2D = { 0x6f15aaf2,0xd208,0x4e89, {0x9a,0xb4,0x48,0x95,0x35,0xd3,0x4f,0x9c} };
 static const IID _sapp_IID_IDXGIDevice1    = { 0x77db970f,0x6276,0x48ba, {0xba,0x28,0x07,0x01,0x43,0xb4,0x39,0x2c} };
 static const IID _sapp_IID_IDXGIDevice3    = { 0x6007896c,0x3244,0x4afd, {0xbf,0x18,0xa6,0xd3,0xbe,0xda,0x50,0x23} };
 static const IID _sapp_IID_IDXGIFactory    = { 0x7b7166ec,0x21c7,0x44ae, {0xb2,0x1a,0xc9,0xae,0x32,0x1a,0xe3,0x69} };
@@ -5330,132 +5341,75 @@ static const IID _sapp_IID_IDXGIFactory5   = { 0x7632e1f5,0xee65,0x4dca, {0x87,0
 #define _SAPP_WIN32_QUERY_INTERFACE(self, riid, ppvObject) self->lpVtbl->QueryInterface(self, riid, ppvObject)
 #endif
 
-static inline HRESULT _sapp_d3d11_CreateRenderTargetView(ID3D11Device* self, ID3D11Resource *pResource, const D3D11_RENDER_TARGET_VIEW_DESC* pDesc, ID3D11RenderTargetView** ppRTView) {
-    #if defined(__cplusplus)
-        return self->CreateRenderTargetView(pResource, pDesc, ppRTView);
-    #else
-        return self->lpVtbl->CreateRenderTargetView(self, pResource, pDesc, ppRTView);
-    #endif
-}
-
-static inline HRESULT _sapp_d3d11_CreateTexture2D(ID3D11Device* self, const D3D11_TEXTURE2D_DESC* pDesc, const D3D11_SUBRESOURCE_DATA* pInitialData, ID3D11Texture2D** ppTexture2D) {
-    #if defined(__cplusplus)
-        return self->CreateTexture2D(pDesc, pInitialData, ppTexture2D);
-    #else
-        return self->lpVtbl->CreateTexture2D(self, pDesc, pInitialData, ppTexture2D);
-    #endif
-}
-
-static inline HRESULT _sapp_d3d11_CreateDepthStencilView(ID3D11Device* self, ID3D11Resource* pResource, const D3D11_DEPTH_STENCIL_VIEW_DESC* pDesc, ID3D11DepthStencilView** ppDepthStencilView) {
-    #if defined(__cplusplus)
-        return self->CreateDepthStencilView(pResource, pDesc, ppDepthStencilView);
-    #else
-        return self->lpVtbl->CreateDepthStencilView(self, pResource, pDesc, ppDepthStencilView);
-    #endif
-}
-
-static inline void _sapp_d3d11_ClearState(ID3D11DeviceContext* self) {
-    #if defined(__cplusplus)
-        self->ClearState();
-    #else
-        self->lpVtbl->ClearState(self);
-    #endif
-}
-
-static inline void _sapp_d3d11_Flush(ID3D11DeviceContext* self) {
-    #if defined(__cplusplus)
-        self->Flush();
-    #else
-        self->lpVtbl->Flush(self);
-    #endif
-}
-
 static inline void _sapp_dxgi_Trim(IDXGIDevice3* self) {
-    #if defined(__cplusplus)
-        self->Trim();
-    #else
-        self->lpVtbl->Trim(self);
-    #endif
+    _sapp_win32_com0(self, Trim);
 }
 
 static inline HRESULT _sapp_dxgi_GetBuffer(IDXGISwapChain* self, UINT Buffer, REFIID riid, void** ppSurface) {
-    #if defined(__cplusplus)
-        return self->GetBuffer(Buffer, riid, ppSurface);
-    #else
-        return self->lpVtbl->GetBuffer(self, Buffer, riid, ppSurface);
-    #endif
+    return _sapp_win32_com(self, GetBuffer, Buffer, riid, ppSurface);
 }
 
 static inline HRESULT _sapp_dxgi_ResizeBuffers(IDXGISwapChain* self, UINT BufferCount, UINT Width, UINT Height, DXGI_FORMAT NewFormat, UINT SwapChainFlags) {
-    #if defined(__cplusplus)
-        return self->ResizeBuffers(BufferCount, Width, Height, NewFormat, SwapChainFlags);
-    #else
-        return self->lpVtbl->ResizeBuffers(self, BufferCount, Width, Height, NewFormat, SwapChainFlags);
-    #endif
+    return _sapp_win32_com(self, ResizeBuffers, BufferCount, Width, Height, NewFormat, SwapChainFlags);
 }
 
 static inline HRESULT _sapp_dxgi_Present(IDXGISwapChain* self, UINT SyncInterval, UINT Flags) {
-    #if defined(__cplusplus)
-        return self->Present(SyncInterval, Flags);
-    #else
-        return self->lpVtbl->Present(self, SyncInterval, Flags);
-    #endif
+    return _sapp_win32_com(self, Present, SyncInterval, Flags);
 }
 
 static inline HRESULT _sapp_dxgi_GetFrameStatistics(IDXGISwapChain* self, DXGI_FRAME_STATISTICS* pStats) {
-    #if defined(__cplusplus)
-        return self->GetFrameStatistics(pStats);
-    #else
-        return self->lpVtbl->GetFrameStatistics(self, pStats);
-    #endif
+    return _sapp_win32_com(self, GetFrameStatistics, pStats);
 }
 
 static inline HRESULT _sapp_dxgi_SetMaximumFrameLatency(IDXGIDevice1* self, UINT MaxLatency) {
-    #if defined(__cplusplus)
-        return self->SetMaximumFrameLatency(MaxLatency);
-    #else
-        return self->lpVtbl->SetMaximumFrameLatency(self, MaxLatency);
-    #endif
+    return _sapp_win32_com(self, SetMaximumFrameLatency, MaxLatency);
 }
 
 static inline HRESULT _sapp_dxgi_GetAdapter(IDXGIDevice1* self, IDXGIAdapter** pAdapter) {
-    #if defined(__cplusplus)
-        return self->GetAdapter(pAdapter);
-    #else
-        return self->lpVtbl->GetAdapter(self, pAdapter);
-    #endif
+    return _sapp_win32_com(self, GetAdapter, pAdapter);
 }
 
 static inline HRESULT _sapp_dxgi_GetParent(IDXGIObject* self, REFIID riid, void** ppParent) {
-    #if defined(__cplusplus)
-        return self->GetParent(riid, ppParent);
-    #else
-        return self->lpVtbl->GetParent(self, riid, ppParent);
-    #endif
+    return _sapp_win32_com(self, GetParent, riid, ppParent);
 }
 
 static inline HRESULT _sapp_dxgi_MakeWindowAssociation(IDXGIFactory* self, HWND WindowHandle, UINT Flags) {
-    #if defined(__cplusplus)
-        return self->MakeWindowAssociation(WindowHandle, Flags);
-    #else
-        return self->lpVtbl->MakeWindowAssociation(self, WindowHandle, Flags);
-    #endif
+    return _sapp_win32_com(self, MakeWindowAssociation, WindowHandle, Flags);
 }
 
 static inline HRESULT _sapp_dxgi_CreateSwapChain(IDXGIFactory* self, IUnknown* pDevice, DXGI_SWAP_CHAIN_DESC* pDesc, IDXGISwapChain** ppSwapChain) {
-    #if defined(__cplusplus)
-        return self->CreateSwapChain(pDevice, pDesc, ppSwapChain);
-    #else
-        return self->lpVtbl->CreateSwapChain(self, pDevice, pDesc, ppSwapChain);
-    #endif
+    return _sapp_win32_com(self, CreateSwapChain, pDevice, pDesc, ppSwapChain);
 }
 
 static inline HRESULT _sapp_dxgi_CheckFeatureSupport(IDXGIFactory5* self, DXGI_FEATURE Feature, void* pFeatureSupportData, UINT FeatureSupportDataSize) {
-    #if defined(__cplusplus)
-        return self->CheckFeatureSupport(Feature, pFeatureSupportData, FeatureSupportDataSize);
-    #else
-        return self->lpVtbl->CheckFeatureSupport(self, Feature, pFeatureSupportData, FeatureSupportDataSize);
-    #endif
+    return _sapp_win32_com(self, CheckFeatureSupport, Feature, pFeatureSupportData, FeatureSupportDataSize);
+}
+
+#endif
+
+//>>d3d11
+#if defined(SOKOL_D3D11)
+
+static const IID _sapp_IID_ID3D11Texture2D = { 0x6f15aaf2,0xd208,0x4e89, {0x9a,0xb4,0x48,0x95,0x35,0xd3,0x4f,0x9c} };
+
+static inline HRESULT _sapp_d3d11_CreateRenderTargetView(ID3D11Device* self, ID3D11Resource *pResource, const D3D11_RENDER_TARGET_VIEW_DESC* pDesc, ID3D11RenderTargetView** ppRTView) {
+    return _sapp_win32_com(self, CreateRenderTargetView, pResource, pDesc, ppRTView);
+}
+
+static inline HRESULT _sapp_d3d11_CreateTexture2D(ID3D11Device* self, const D3D11_TEXTURE2D_DESC* pDesc, const D3D11_SUBRESOURCE_DATA* pInitialData, ID3D11Texture2D** ppTexture2D) {
+    return _sapp_win32_com(self, CreateTexture2D, pDesc, pInitialData, ppTexture2D);
+}
+
+static inline HRESULT _sapp_d3d11_CreateDepthStencilView(ID3D11Device* self, ID3D11Resource* pResource, const D3D11_DEPTH_STENCIL_VIEW_DESC* pDesc, ID3D11DepthStencilView** ppDepthStencilView) {
+    return _sapp_win32_com(self, CreateDepthStencilView, pResource, pDesc, ppDepthStencilView);
+}
+
+static inline void _sapp_d3d11_ClearState(ID3D11DeviceContext* self) {
+    _sapp_win32_com0(self, ClearState);
+}
+
+static inline void _sapp_d3d11_Flush(ID3D11DeviceContext* self) {
+    _sapp_win32_com0(self, Flush);
 }
 
 _SOKOL_PRIVATE DXGI_FORMAT _sapp_d3d11_swapchain_color_format(void) {
