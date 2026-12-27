@@ -1788,12 +1788,13 @@ typedef struct sapp_allocator {
     _SAPP_LOGITEM_XMACRO(WIN32_WGL_OPENGL_PROFILE_NOT_SUPPORTED, "requested OpenGL profile not support by GL driver (ERROR_INVALID_PROFILE_ARB)") \
     _SAPP_LOGITEM_XMACRO(WIN32_WGL_INCOMPATIBLE_DEVICE_CONTEXT, "CreateContextAttribsARB failed with ERROR_INCOMPATIBLE_DEVICE_CONTEXTS_ARB") \
     _SAPP_LOGITEM_XMACRO(WIN32_WGL_CREATE_CONTEXT_ATTRIBS_FAILED_OTHER, "CreateContextAttribsARB failed for other reason") \
+    _SAPP_LOGITEM_XMACRO(WIN32_DXGI_CREATE_FACTORY_WITH_DEBUG_FAILED, "CreateDXGIFactory2() with DXGI_CREATE_FACTORY_DEBUG failed, retrying without debug flag.") \
+    _SAPP_LOGITEM_XMACRO(WIN32_DXGI_CREATE_FACTORY_FAILED, "CreateDXGIFactory2() failed") \
+    _SAPP_LOGITEM_XMACRO(WIN32_DXGI_ENUM_ADAPTERS_FAILED, "IDXGIFactory1::EnumAdapters1() failed") \
+    _SAPP_LOGITEM_XMACRO(WIN32_DXGI_CREATE_SWAPCHAIN_FAILED, "IDXGIFactory::CreateSwapChain() failed") \
+    _SAPP_LOGITEM_XMACRO(WIN32_DXGI_QUERY_INTERFACE_IDXGISWAPCHAIN2_FAILED, "could not obtain IDXGISwapChain2 interface") \
     _SAPP_LOGITEM_XMACRO(WIN32_D3D11_CREATE_DEVICE_WITH_DEBUG_FAILED, "D3D11CreateDevice() with D3D11_CREATE_DEVICE_DEBUG failed, retrying without debug flag.") \
     _SAPP_LOGITEM_XMACRO(WIN32_D3D11_CREATE_DEVICE_FAILED, "D3D11CreateDevice() failed") \
-    _SAPP_LOGITEM_XMACRO(WIN32_D3D11_GET_IDXGIFACTORY_FAILED, "could not obtain IDXGIFactory object") \
-    _SAPP_LOGITEM_XMACRO(WIN32_D3D11_GET_IDXGIADAPTER_FAILED, "could not obtain IDXGIAdapter object") \
-    _SAPP_LOGITEM_XMACRO(WIN32_D3D11_QUERY_INTERFACE_IDXGIDEVICE1_FAILED, "could not obtain IDXGIDevice1 interface") \
-    _SAPP_LOGITEM_XMACRO(WIN32_D3D11_CREATE_SWAPCHAIN_FAILED, "IDXGIFactory:CreateSwapchain() failed") \
     _SAPP_LOGITEM_XMACRO(WIN32_REGISTER_RAW_INPUT_DEVICES_FAILED_MOUSE_LOCK, "RegisterRawInputDevices() failed (on mouse lock)") \
     _SAPP_LOGITEM_XMACRO(WIN32_REGISTER_RAW_INPUT_DEVICES_FAILED_MOUSE_UNLOCK, "RegisterRawInputDevices() failed (on mouse unlock)") \
     _SAPP_LOGITEM_XMACRO(WIN32_GET_RAW_INPUT_DATA_FAILED, "GetRawInputData() failed") \
@@ -2606,12 +2607,14 @@ inline void sapp_run(const sapp_desc& desc) { return sapp_run(&desc); }
         #pragma GCC diagnostic pop
     #endif
 
+    #if defined(_SOKOL_DXGI)
+        #include <dxgi1_5.h>
+    #endif
     #if defined(SOKOL_D3D11)
         #ifndef D3D11_NO_HELPERS
             #define D3D11_NO_HELPERS
         #endif
         #include <d3d11.h>
-        #include <dxgi1_5.h>
     #endif
     #ifndef WM_MOUSEHWHEEL /* see https://github.com/floooh/sokol/issues/138 */
         #define WM_MOUSEHWHEEL (0x020E)
@@ -2984,7 +2987,19 @@ typedef struct {
 } _sapp_emsc_t;
 #endif // _SAPP_EMSCRIPTEN
 
-#if defined(SOKOL_D3D11) && defined(_SAPP_WIN32)
+#if defined(_SOKOL_DXGI)
+typedef struct {
+    DXGI_SWAP_CHAIN_DESC swapchain_desc;
+    IDXGISwapChain* swapchain;
+    IDXGISwapChain2* swapchain2;
+    HANDLE frame_latency_waitable_object;
+    IDXGIFactory2* factory;
+    IDXGIFactory5* opt_factory5;    // OPTIONAL! supported since Win10 1607
+    IDXGIAdapter1* adapter;
+} _sapp_dxgi_t;
+#endif
+
+#if defined(SOKOL_D3D11)
 typedef struct {
     ID3D11Device* device;
     ID3D11DeviceContext* device_context;
@@ -2996,15 +3011,6 @@ typedef struct {
     ID3D11DepthStencilView* dsv;
 } _sapp_d3d11_t;
 
-typedef struct {
-    DXGI_SWAP_CHAIN_DESC swapchain_desc;
-    IDXGISwapChain* swapchain;
-    IDXGIAdapter* adapter;
-    IDXGIDevice1* device1;          // NOTE: supported since Win7
-    IDXGIDevice3* opt_device3;      // OPTIONAL! supported since Win8.1
-    IDXGIFactory* factory;
-    IDXGIFactory5* opt_factory5;    // OPTIONAL! supported since Win10 1703
-} _sapp_dxgi_t;
 #endif
 
 #if defined(_SAPP_WIN32)
@@ -5330,9 +5336,10 @@ _SOKOL_PRIVATE void _sapp_vk_frame(void) {
 #endif
 #define _SAPP_SAFE_RELEASE(obj) if (obj) { _sapp_win32_Release(obj); obj=0; }
 
+static const IID _sapp_IID_IDXGISwapChain2 = { 0xa8be2ac4,0x199f,0x4946, {0xb3,0x31,0x79,0x59,0x9f,0xb9,0x8d,0xe7} };
 static const IID _sapp_IID_IDXGIDevice1    = { 0x77db970f,0x6276,0x48ba, {0xba,0x28,0x07,0x01,0x43,0xb4,0x39,0x2c} };
 static const IID _sapp_IID_IDXGIDevice3    = { 0x6007896c,0x3244,0x4afd, {0xbf,0x18,0xa6,0xd3,0xbe,0xda,0x50,0x23} };
-static const IID _sapp_IID_IDXGIFactory    = { 0x7b7166ec,0x21c7,0x44ae, {0xb2,0x1a,0xc9,0xae,0x32,0x1a,0xe3,0x69} };
+static const IID _sapp_IID_IDXGIFactory2   = { 0x50c83a1c,0xe072,0x4c48, {0x87,0xb0,0x36,0x30,0xfa,0x36,0xa6,0xd0} };
 static const IID _sapp_IID_IDXGIFactory5   = { 0x7632e1f5,0xee65,0x4dca, {0x87,0xfd,0x84,0xcd,0x75,0xf8,0x83,0x8d} };
 
 #if defined(__cplusplus)
@@ -5340,6 +5347,10 @@ static const IID _sapp_IID_IDXGIFactory5   = { 0x7632e1f5,0xee65,0x4dca, {0x87,0
 #else
 #define _SAPP_WIN32_QUERY_INTERFACE(self, riid, ppvObject) self->lpVtbl->QueryInterface(self, riid, ppvObject)
 #endif
+
+static inline HRESULT _sapp_dxgi_EnumAdapters1(IDXGIFactory2* self, UINT Adapter, IDXGIAdapter1** ppAdapter) {
+    return _sapp_win32_com(self, EnumAdapters1, Adapter, ppAdapter);
+}
 
 static inline void _sapp_dxgi_Trim(IDXGIDevice3* self) {
     _sapp_win32_com0(self, Trim);
@@ -5361,23 +5372,19 @@ static inline HRESULT _sapp_dxgi_GetFrameStatistics(IDXGISwapChain* self, DXGI_F
     return _sapp_win32_com(self, GetFrameStatistics, pStats);
 }
 
-static inline HRESULT _sapp_dxgi_SetMaximumFrameLatency(IDXGIDevice1* self, UINT MaxLatency) {
+static inline HRESULT _sapp_dxgi_SetMaximumFrameLatency(IDXGISwapChain2* self, UINT MaxLatency) {
     return _sapp_win32_com(self, SetMaximumFrameLatency, MaxLatency);
 }
 
-static inline HRESULT _sapp_dxgi_GetAdapter(IDXGIDevice1* self, IDXGIAdapter** pAdapter) {
-    return _sapp_win32_com(self, GetAdapter, pAdapter);
+static inline HANDLE _sapp_dxgi_GetFrameLatencyWaitableObject(IDXGISwapChain2* self) {
+    return _sapp_win32_com0(self, GetFrameLatencyWaitableObject);
 }
 
-static inline HRESULT _sapp_dxgi_GetParent(IDXGIObject* self, REFIID riid, void** ppParent) {
-    return _sapp_win32_com(self, GetParent, riid, ppParent);
-}
-
-static inline HRESULT _sapp_dxgi_MakeWindowAssociation(IDXGIFactory* self, HWND WindowHandle, UINT Flags) {
+static inline HRESULT _sapp_dxgi_MakeWindowAssociation(IDXGIFactory2* self, HWND WindowHandle, UINT Flags) {
     return _sapp_win32_com(self, MakeWindowAssociation, WindowHandle, Flags);
 }
 
-static inline HRESULT _sapp_dxgi_CreateSwapChain(IDXGIFactory* self, IUnknown* pDevice, DXGI_SWAP_CHAIN_DESC* pDesc, IDXGISwapChain** ppSwapChain) {
+static inline HRESULT _sapp_dxgi_CreateSwapChain(IDXGIFactory2* self, IUnknown* pDevice, DXGI_SWAP_CHAIN_DESC* pDesc, IDXGISwapChain** ppSwapChain) {
     return _sapp_win32_com(self, CreateSwapChain, pDevice, pDesc, ppSwapChain);
 }
 
@@ -5385,6 +5392,118 @@ static inline HRESULT _sapp_dxgi_CheckFeatureSupport(IDXGIFactory5* self, DXGI_F
     return _sapp_win32_com(self, CheckFeatureSupport, Feature, pFeatureSupportData, FeatureSupportDataSize);
 }
 
+_SOKOL_PRIVATE HRESULT _sapp_dxgi_create_factory2(UINT flags) {
+    return CreateDXGIFactory2(flags, _sapp_win32_refiid(_sapp_IID_IDXGIFactory2), (void**)&_sapp.dxgi.factory);
+}
+
+_SOKOL_PRIVATE void _sapp_dxgi_init(void) {
+    SOKOL_ASSERT(0 == _sapp.dxgi.factory);
+    SOKOL_ASSERT(0 == _sapp.dxgi.adapter);
+    UINT flags = 0;
+    #if defined(SOKOL_DEBUG)
+        flags |= DXGI_CREATE_FACTORY_DEBUG;
+    #endif
+    HRESULT hr = _sapp_dxgi_create_factory2(flags);
+    #if defined(SOKOL_DEBUG)
+    if (!SUCCEEDED(hr)) {
+        // this can fail when the 'Graphics Tools' optional feature isn't installed on Windows
+        _SAPP_ERROR(WIN32_DXGI_CREATE_FACTORY_WITH_DEBUG_FAILED);
+        flags &= ~(UINT)DXGI_CREATE_FACTORY_DEBUG;
+        hr = _sapp_dxgi_create_factory2(flags);
+    }
+    #endif
+    if (!SUCCEEDED(hr)) {
+        _SAPP_PANIC(WIN32_DXGI_CREATE_FACTORY_FAILED);
+    }
+    SOKOL_ASSERT(_sapp.dxgi.factory);
+
+    // lookup optional DXGI interfaces
+    hr = _SAPP_WIN32_QUERY_INTERFACE(_sapp.dxgi.factory, _sapp_win32_refiid(_sapp_IID_IDXGIFactory5), (void**)&_sapp.dxgi.opt_factory5);
+    if (!SUCCEEDED(hr)) {
+        _sapp.dxgi.opt_factory5 = 0;
+    }
+
+    // select first adapter
+    hr = _sapp_dxgi_EnumAdapters1(_sapp.dxgi.factory, 0, &_sapp.dxgi.adapter);
+    if (!SUCCEEDED(hr)) {
+        _SAPP_PANIC(WIN32_DXGI_ENUM_ADAPTERS_FAILED);
+    }
+    SOKOL_ASSERT(_sapp.dxgi.adapter);
+}
+
+_SOKOL_PRIVATE DXGI_FORMAT _sapp_dxgi_swapchain_color_format(void) {
+    if (_sapp.desc.hdr) {
+        return DXGI_FORMAT_R16G16B16A16_FLOAT;
+    } else {
+        return DXGI_FORMAT_B8G8R8A8_UNORM;
+    }
+}
+
+// device_or_queue: ID3D11Device (D3D11) or ID3D12CommandQueue (D3D12)
+_SOKOL_PRIVATE void _sapp_dxgi_create_swapchain(IUnknown* device_or_queue) {
+    SOKOL_ASSERT(device_or_queue);
+    SOKOL_ASSERT(_sapp.dxgi.factory);
+    SOKOL_ASSERT(0 == _sapp.dxgi.swapchain);
+    // FIXME: switch to DXGI_SWAP_CHAIN_DESC1 and CreateSwapChainForHwnd
+    DXGI_SWAP_CHAIN_DESC* sc_desc = &_sapp.dxgi.swapchain_desc;
+    sc_desc->BufferDesc.Width = (UINT)_sapp.framebuffer_width;
+    sc_desc->BufferDesc.Height = (UINT)_sapp.framebuffer_height;
+    sc_desc->BufferDesc.Format = _sapp_dxgi_swapchain_color_format();
+    sc_desc->BufferDesc.RefreshRate.Numerator = 60; // this appears to be ignored
+    sc_desc->BufferDesc.RefreshRate.Denominator = 1;
+    sc_desc->OutputWindow = _sapp.win32.hwnd;
+    sc_desc->Windowed = true;
+    sc_desc->BufferCount = 2;
+    sc_desc->SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    sc_desc->Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+    if (_sapp.dxgi.opt_factory5) {
+        BOOL dxgi_allow_tearing = FALSE;
+        HRESULT hr = _sapp_dxgi_CheckFeatureSupport(_sapp.dxgi.opt_factory5, DXGI_FEATURE_PRESENT_ALLOW_TEARING, &dxgi_allow_tearing, sizeof(dxgi_allow_tearing));
+        if (SUCCEEDED(hr) && dxgi_allow_tearing) {
+            sc_desc->Flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+        }
+    }
+    sc_desc->SampleDesc.Count = 1;
+    sc_desc->SampleDesc.Quality = 0;
+    sc_desc->BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    HRESULT hr = _sapp_dxgi_CreateSwapChain(_sapp.dxgi.factory, device_or_queue, sc_desc, &_sapp.dxgi.swapchain);
+    if (!SUCCEEDED(hr)) {
+        _SAPP_PANIC(WIN32_DXGI_CREATE_SWAPCHAIN_FAILED);
+    }
+    SOKOL_ASSERT(_sapp.dxgi.swapchain);
+    hr = _SAPP_WIN32_QUERY_INTERFACE(_sapp.dxgi.swapchain, _sapp_win32_refiid(_sapp_IID_IDXGISwapChain2), (void**)&_sapp.dxgi.swapchain2);
+    if (!SUCCEEDED(hr)) {
+        _SAPP_PANIC(WIN32_DXGI_QUERY_INTERFACE_IDXGISWAPCHAIN2_FAILED);
+    }
+    SOKOL_ASSERT(_sapp.dxgi.swapchain2);
+
+    // minimize frame latency, disable Alt-Enter
+    // NOTE: at least MakeWindowAssociation *MUST* run after creating the swapchain
+    _sapp_dxgi_SetMaximumFrameLatency(_sapp.dxgi.swapchain2, 1);
+    _sapp.dxgi.frame_latency_waitable_object = _sapp_dxgi_GetFrameLatencyWaitableObject(_sapp.dxgi.swapchain2);
+    _sapp_dxgi_MakeWindowAssociation(_sapp.dxgi.factory, _sapp.win32.hwnd, DXGI_MWA_NO_ALT_ENTER|DXGI_MWA_NO_PRINT_SCREEN);
+}
+
+_SOKOL_PRIVATE void _sapp_dxgi_wait_frame_latency(void) {
+    if (_sapp.dxgi.frame_latency_waitable_object) {
+        WaitForSingleObjectEx(_sapp.dxgi.frame_latency_waitable_object, 1000, FALSE);
+    }
+}
+
+_SOKOL_PRIVATE void _sapp_dxgi_destroy_swapchain(void) {
+    if (_sapp.dxgi.frame_latency_waitable_object) {
+        CloseHandle(_sapp.dxgi.frame_latency_waitable_object);
+        _sapp.dxgi.frame_latency_waitable_object = 0;
+    }
+    _SAPP_SAFE_RELEASE(_sapp.dxgi.swapchain2);
+    _SAPP_SAFE_RELEASE(_sapp.dxgi.swapchain);
+}
+
+_SOKOL_PRIVATE void _sapp_dxgi_discard(void) {
+    _SAPP_SAFE_RELEASE(_sapp.dxgi.adapter);
+    _SAPP_SAFE_RELEASE(_sapp.dxgi.opt_factory5);
+    _SAPP_SAFE_RELEASE(_sapp.dxgi.factory);
+}
 #endif
 
 //>>d3d11
@@ -5410,14 +5529,6 @@ static inline void _sapp_d3d11_ClearState(ID3D11DeviceContext* self) {
 
 static inline void _sapp_d3d11_Flush(ID3D11DeviceContext* self) {
     _sapp_win32_com0(self, Flush);
-}
-
-_SOKOL_PRIVATE DXGI_FORMAT _sapp_d3d11_swapchain_color_format(void) {
-    if (_sapp.desc.hdr) {
-        return DXGI_FORMAT_R16G16B16A16_FLOAT;
-    } else {
-        return DXGI_FORMAT_B8G8R8A8_UNORM;
-    }
 }
 
 _SOKOL_PRIVATE DXGI_FORMAT _sapp_d3d11_msaatex_color_format(void) {
@@ -5449,14 +5560,15 @@ _SOKOL_PRIVATE DXGI_FORMAT _sapp_d3d11_depth_format(void) {
 }
 
 _SOKOL_PRIVATE HRESULT _sapp_d3d11_create_device(UINT extra_device_flags) {
+    SOKOL_ASSERT(_sapp.dxgi.adapter);
     const UINT device_flags = D3D11_CREATE_DEVICE_SINGLETHREADED
         | D3D11_CREATE_DEVICE_BGRA_SUPPORT
         | extra_device_flags;
     const D3D_FEATURE_LEVEL requested_feature_levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
     D3D_FEATURE_LEVEL result_feature_level;
     HRESULT hr = D3D11CreateDevice(
-        NULL,                       // pAdapter (use default)
-        D3D_DRIVER_TYPE_HARDWARE,   // DriverType
+        (IDXGIAdapter*)_sapp.dxgi.adapter,
+        D3D_DRIVER_TYPE_UNKNOWN,    // DriverType (must be UNKNOWN when adapter provided)
         NULL,                       // Software
         device_flags,               // Flags
         requested_feature_levels,   // pFeatureLevels,
@@ -5470,6 +5582,8 @@ _SOKOL_PRIVATE HRESULT _sapp_d3d11_create_device(UINT extra_device_flags) {
 
 _SOKOL_PRIVATE void _sapp_d3d11_create_device_and_swapchain(void) {
     HRESULT hr;
+
+    _sapp_dxgi_init();
 
     UINT extra_device_flags = 0;
     #if defined(SOKOL_DEBUG)
@@ -5497,81 +5611,25 @@ _SOKOL_PRIVATE void _sapp_d3d11_create_device_and_swapchain(void) {
     }
     SOKOL_ASSERT(_sapp.d3d11.device && _sapp.d3d11.device_context);
 
-    // lookup dxgi device, adapter and dxgi factory interfaces
-    hr = _SAPP_WIN32_QUERY_INTERFACE(_sapp.d3d11.device, _sapp_win32_refiid(_sapp_IID_IDXGIDevice1), (void**)&_sapp.dxgi.device1);
-    if (!SUCCEEDED(hr)) {
-        _SAPP_PANIC(WIN32_D3D11_QUERY_INTERFACE_IDXGIDEVICE1_FAILED);
-    }
-    SOKOL_ASSERT(_sapp.dxgi.device1);
-    hr = _sapp_dxgi_GetAdapter(_sapp.dxgi.device1, &_sapp.dxgi.adapter);
-    if (!SUCCEEDED(hr)) {
-        _SAPP_PANIC(WIN32_D3D11_GET_IDXGIADAPTER_FAILED);
-    }
-    SOKOL_ASSERT(_sapp.dxgi.adapter);
-    hr = _sapp_dxgi_GetParent((IDXGIObject*)_sapp.dxgi.adapter, _sapp_win32_refiid(_sapp_IID_IDXGIFactory), (void**)&_sapp.dxgi.factory);
-    if (!SUCCEEDED(hr)) {
-        _SAPP_PANIC(WIN32_D3D11_GET_IDXGIFACTORY_FAILED);
-    }
-    SOKOL_ASSERT(_sapp.dxgi.factory);
-
-    // lookup optional DXGI interfaces
-    hr = _SAPP_WIN32_QUERY_INTERFACE(_sapp.d3d11.device, _sapp_win32_refiid(_sapp_IID_IDXGIDevice3), (void**)&_sapp.dxgi.opt_device3);
-    if (!SUCCEEDED(hr)) {
-        _sapp.dxgi.opt_device3 = 0;
-    }
-    hr = _SAPP_WIN32_QUERY_INTERFACE(_sapp.dxgi.factory, _sapp_win32_refiid(_sapp_IID_IDXGIFactory5), (void**)&_sapp.dxgi.opt_factory5);
-    if (!SUCCEEDED(hr)) {
-        _sapp.dxgi.opt_factory5 = 0;
-    }
-
-    // create swapchain
-    // FIXME: drop Win7 support and switch to DXGI_SWAP_CHAIN_DESC1
-    DXGI_SWAP_CHAIN_DESC* sc_desc = &_sapp.dxgi.swapchain_desc;
-    sc_desc->BufferDesc.Width = (UINT)_sapp.framebuffer_width;
-    sc_desc->BufferDesc.Height = (UINT)_sapp.framebuffer_height;
-    sc_desc->BufferDesc.Format = _sapp_d3d11_swapchain_color_format();
-    sc_desc->BufferDesc.RefreshRate.Numerator = 60; // this appears to be ignored
-    sc_desc->BufferDesc.RefreshRate.Denominator = 1;
-    sc_desc->OutputWindow = _sapp.win32.hwnd;
-    sc_desc->Windowed = true;
-    if (_sapp.win32.is_win10_or_greater) {
-        sc_desc->BufferCount = 2;
-        sc_desc->SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-    } else {
-        sc_desc->BufferCount = 1;
-        sc_desc->SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
-    }
-    if (_sapp.dxgi.opt_factory5) {
-        BOOL dxgi_allow_tearing = FALSE;
-        hr = _sapp_dxgi_CheckFeatureSupport(_sapp.dxgi.opt_factory5, DXGI_FEATURE_PRESENT_ALLOW_TEARING, &dxgi_allow_tearing, sizeof(dxgi_allow_tearing));
-        if (SUCCEEDED(hr) && dxgi_allow_tearing) {
-            sc_desc->Flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
-        }
-    }
-    sc_desc->SampleDesc.Count = 1;
-    sc_desc->SampleDesc.Quality = 0;
-    sc_desc->BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    hr = _sapp_dxgi_CreateSwapChain(_sapp.dxgi.factory, (IUnknown*)_sapp.dxgi.device1, sc_desc, &_sapp.dxgi.swapchain);
-    if (!SUCCEEDED(hr)) {
-        _SAPP_PANIC(WIN32_D3D11_CREATE_SWAPCHAIN_FAILED);
-    }
-    SOKOL_ASSERT(_sapp.dxgi.swapchain);
-
-    // minimize frame latency, disable Alt-Enter
-    // NOTE: at least MakeWindowAssociation *MUST* run after creating the swapchain
-    _sapp_dxgi_SetMaximumFrameLatency(_sapp.dxgi.device1, 1);
-    _sapp_dxgi_MakeWindowAssociation(_sapp.dxgi.factory, _sapp.win32.hwnd, DXGI_MWA_NO_ALT_ENTER|DXGI_MWA_NO_PRINT_SCREEN);
+    _sapp_dxgi_create_swapchain((IUnknown*)_sapp.d3d11.device);
 }
 
 _SOKOL_PRIVATE void _sapp_d3d11_destroy_device_and_swapchain(void) {
-    _SAPP_SAFE_RELEASE(_sapp.dxgi.swapchain);
-    _SAPP_SAFE_RELEASE(_sapp.dxgi.opt_factory5);
-    _SAPP_SAFE_RELEASE(_sapp.dxgi.opt_device3);
-    _SAPP_SAFE_RELEASE(_sapp.dxgi.factory);
-    _SAPP_SAFE_RELEASE(_sapp.dxgi.adapter);
-    _SAPP_SAFE_RELEASE(_sapp.dxgi.device1);
+    _sapp_dxgi_destroy_swapchain();
     _SAPP_SAFE_RELEASE(_sapp.d3d11.device_context);
     _SAPP_SAFE_RELEASE(_sapp.d3d11.device);
+    _sapp_dxgi_discard();
+}
+
+_SOKOL_PRIVATE void _sapp_d3d11_flush_and_trim(void) {
+    _sapp_d3d11_ClearState(_sapp.d3d11.device_context);
+    _sapp_d3d11_Flush(_sapp.d3d11.device_context);
+    IDXGIDevice3* dxgi_device3 = 0;
+    HRESULT hr = _SAPP_WIN32_QUERY_INTERFACE(_sapp.d3d11.device, _sapp_win32_refiid(_sapp_IID_IDXGIDevice3), (void**)&dxgi_device3);
+    if (SUCCEEDED(hr)) {
+        _sapp_dxgi_Trim(dxgi_device3);
+        _sapp_win32_Release(dxgi_device3);
+    }
 }
 
 _SOKOL_PRIVATE void _sapp_d3d11_create_default_render_target(void) {
@@ -5642,14 +5700,6 @@ _SOKOL_PRIVATE void _sapp_d3d11_destroy_default_render_target(void) {
     _SAPP_SAFE_RELEASE(_sapp.d3d11.msaa_rtv);
     _SAPP_SAFE_RELEASE(_sapp.d3d11.ds);
     _SAPP_SAFE_RELEASE(_sapp.d3d11.dsv);
-}
-
-_SOKOL_PRIVATE void _sapp_d3d11_flush_and_trim(void) {
-    _sapp_d3d11_ClearState(_sapp.d3d11.device_context);
-    _sapp_d3d11_Flush(_sapp.d3d11.device_context);
-    if (_sapp.dxgi.opt_device3) {
-        _sapp_dxgi_Trim(_sapp.dxgi.opt_device3);
-    }
 }
 
 _SOKOL_PRIVATE void _sapp_d3d11_resize_default_render_target(void) {
@@ -10495,6 +10545,10 @@ _SOKOL_PRIVATE void _sapp_win32_files_dropped(HDROP hdrop) {
 }
 
 _SOKOL_PRIVATE void _sapp_win32_frame(bool from_winproc) {
+    #if defined(_SOKOL_DXGI)
+        // FIXME: this should go into sapp_acquire_swapchain
+        _sapp_dxgi_wait_frame_latency();
+    #endif
     #if defined(SOKOL_WGPU)
         _sapp_wgpu_frame();
     #elif defined(SOKOL_VULKAN)
