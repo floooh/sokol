@@ -590,6 +590,7 @@ typedef struct {
 
 typedef struct {
     sg_pass pass;
+    _sgimgui_str_t label;
 } _sgimgui_args_begin_pass_t;
 
 typedef struct {
@@ -2131,7 +2132,7 @@ _SOKOL_PRIVATE _sgimgui_str_t _sgimgui_capture_item_string(_sgimgui_t* ctx, int 
 
         case _SGIMGUI_CMD_BEGIN_PASS:
             {
-                _sgimgui_snprintf(&str, "%d: sg_begin_pass(pass=...)", index);
+                _sgimgui_snprintf(&str, "%d: sg_begin_pass(label=%s)", index, item->args.begin_pass.label.buf);
             }
             break;
 
@@ -2841,6 +2842,7 @@ _SOKOL_PRIVATE void _sgimgui_begin_pass(const sg_pass* pass, void* user_data) {
         item->cmd = _SGIMGUI_CMD_BEGIN_PASS;
         item->color = _SGIMGUI_COLOR_PASS;
         item->args.begin_pass.pass = *pass;
+        item->args.begin_pass.label = _sgimgui_make_str(pass->label);
     }
     if (ctx->hooks.begin_pass) {
         ctx->hooks.begin_pass(pass, ctx->hooks.user_data);
@@ -4623,7 +4625,7 @@ _SOKOL_PRIVATE void _sgimgui_draw_attachments_panel(_sgimgui_t* ctx, const sg_at
     }
 }
 
-_SOKOL_PRIVATE void _sgimgui_draw_swapchain_panel(sg_swapchain* swapchain) {
+_SOKOL_PRIVATE void _sgimgui_draw_swapchain_panel(const sg_swapchain* swapchain) {
     _sgimgui_igtext("Swapchain:");
     _sgimgui_igtext("  Width: %d", swapchain->width);
     _sgimgui_igtext("  Height: %d", swapchain->height);
@@ -4674,7 +4676,8 @@ _SOKOL_PRIVATE void _sgimgui_draw_swapchain_panel(sg_swapchain* swapchain) {
     }
 }
 
-_SOKOL_PRIVATE void _sgimgui_draw_pass_panel(_sgimgui_t* ctx, sg_pass* pass) {
+_SOKOL_PRIVATE void _sgimgui_draw_pass_panel(_sgimgui_t* ctx, const _sgimgui_args_begin_pass_t* args) {
+    const sg_pass* pass = &args->pass;
     bool is_compute_pass = pass->compute;
     bool is_attachments_pass = false;
     bool is_swapchain_pass = false;
@@ -4694,6 +4697,7 @@ _SOKOL_PRIVATE void _sgimgui_draw_pass_panel(_sgimgui_t* ctx, sg_pass* pass) {
             is_swapchain_pass = true;
         }
     }
+    _sgimgui_igtext("Label: %s", args->label.buf[0] ? args->label.buf : "---");
     _sgimgui_igtext("Compute: %s", _sgimgui_bool_string(is_compute_pass));
     _sgimgui_igseparator();
     if (!is_compute_pass) {
@@ -4780,7 +4784,7 @@ _SOKOL_PRIVATE void _sgimgui_draw_capture_panel(_sgimgui_t* ctx) {
             // FIXME
             break;
         case _SGIMGUI_CMD_BEGIN_PASS:
-            _sgimgui_draw_pass_panel(ctx, &item->args.begin_pass.pass);
+            _sgimgui_draw_pass_panel(ctx, &item->args.begin_pass);
             break;
         case _SGIMGUI_CMD_APPLY_VIEWPORT:
         case _SGIMGUI_CMD_APPLY_SCISSOR_RECT:
